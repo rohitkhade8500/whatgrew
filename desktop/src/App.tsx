@@ -465,7 +465,7 @@ export function App() {
   return (
     <div className="min-h-screen flex flex-col">
       <header
-        className="flex items-center justify-between px-6 h-14 border-b"
+        className="flex items-center justify-between px-6 h-11 border-b"
         style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
       >
         <div className="flex items-center gap-2.5">
@@ -484,7 +484,7 @@ export function App() {
         )}
       </header>
 
-      <main className="flex-1 w-full max-w-4xl mx-auto px-6 py-6">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-6 py-3">
         {error && (
           <div
             role="alert"
@@ -723,20 +723,20 @@ export function App() {
         )}
 
         {screen === 'result' && resultView && stillUsed && (
-          <section className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-semibold tracking-tight">Session result</h1>
-                <p className="mt-1 text-sm font-mono-num" style={{color: 'var(--muted)'}}>
+                <h1 className="text-xl font-semibold tracking-tight leading-tight">Session result</h1>
+                <p className="mt-0.5 text-xs font-mono-num" style={{color: 'var(--muted)'}}>
                   {formatElapsedMs(resultView.timeline.at(-1)?.ms ?? 0)} duration ·{' '}
                   {resultView.timeline.length} readings
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={handleNewRecording}
-                  className="rounded-lg border px-4 py-2 text-sm font-medium cursor-pointer"
+                  className="rounded-lg border px-3.5 py-1.5 text-sm font-medium cursor-pointer"
                   style={{
                     backgroundColor: 'var(--panel-alt)',
                     borderColor: 'var(--border)',
@@ -749,7 +749,7 @@ export function App() {
                   type="button"
                   onClick={() => void handleSaveSession()}
                   disabled={saving}
-                  className="rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-45 cursor-pointer"
+                  className="rounded-lg px-3.5 py-1.5 text-sm font-semibold disabled:opacity-45 cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent)',
                     color: 'var(--accent-ink)',
@@ -763,7 +763,7 @@ export function App() {
             {resultView.incomplete && (
               <div
                 role="status"
-                className="rounded-lg border px-4 py-2.5 text-sm font-medium"
+                className="rounded-lg border px-3.5 py-2 text-xs font-medium"
                 style={{
                   backgroundColor: 'var(--warn-bg)',
                   borderColor: 'var(--border)',
@@ -774,62 +774,62 @@ export function App() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div
-                className="rounded-xl border p-4"
+                className="rounded-xl border px-3.5 py-2.5"
                 style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
               >
                 <p className="text-xs font-medium" style={{color: 'var(--muted)'}}>
                   Peak usage
                 </p>
                 <p
-                  className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums"
+                  className="mt-0.5 text-xl font-semibold tracking-tight tabular-nums leading-tight"
                   style={{color: 'var(--accent)'}}
                 >
                   {formatUsageGb(resultView.peak)}
                 </p>
-                <p className="mt-1 text-xs font-mono-num" style={{color: 'var(--dim)'}}>
+                <p className="mt-0.5 text-xs font-mono-num" style={{color: 'var(--dim)'}}>
                   at {formatElapsedMs(resultView.peakAtMs)}
                 </p>
               </div>
 
               <div
-                className="rounded-xl border p-4"
+                className="rounded-xl border px-3.5 py-2.5"
                 style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
               >
                 <p className="text-xs font-medium" style={{color: 'var(--muted)'}}>
                   Returned
                 </p>
-                <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">
+                <p className="mt-0.5 text-xl font-semibold tracking-tight tabular-nums leading-tight">
                   {formatReturned(resultView.returned)}
                 </p>
-                <p className="mt-1 text-xs" style={{color: 'var(--dim)'}}>
+                <p className="mt-0.5 text-xs" style={{color: 'var(--dim)'}}>
                   From lowest free point
                 </p>
               </div>
 
               <div
-                className="rounded-xl border p-4"
+                className="rounded-xl border px-3.5 py-2.5"
                 style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
               >
                 <p className="text-xs font-medium" style={{color: 'var(--muted)'}}>
                   {stillUsed.label}
                 </p>
-                <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums">
+                <p className="mt-0.5 text-xl font-semibold tracking-tight tabular-nums leading-tight">
                   {stillUsed.value}
                 </p>
-                <p className="mt-1 text-xs" style={{color: 'var(--dim)'}}>
+                <p className="mt-0.5 text-xs" style={{color: 'var(--dim)'}}>
                   {stillUsed.moreFree ? 'Compared with start' : 'Change at finish'}
                 </p>
               </div>
             </div>
 
             <div
-              className="rounded-xl border p-4"
+              className="rounded-xl border px-3.5 py-2.5"
               style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
             >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-medium" style={{color: 'var(--muted)'}}>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <h2 className="text-xs font-medium" style={{color: 'var(--muted)'}}>
                   Change from start (GB)
                 </h2>
                 <span className="text-xs" style={{color: 'var(--dim)'}}>
@@ -853,19 +853,19 @@ export function App() {
                 className="rounded-xl border overflow-hidden"
                 style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
               >
-                <div className="px-4 py-3 border-b" style={{borderColor: 'var(--border)'}}>
-                  <h2 className="text-sm font-medium">What grew</h2>
+                <div className="px-3.5 py-1.5 border-b" style={{borderColor: 'var(--border)'}}>
+                  <h2 className="text-xs font-medium">What grew</h2>
                 </div>
-                <table className="w-full text-sm border-collapse">
+                <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr
-                      className="text-left text-xs border-b"
+                      className="text-left text-[11px] border-b"
                       style={{color: 'var(--muted)', borderColor: 'var(--border)'}}
                     >
-                      <th className="py-2 px-4 font-medium">Folder</th>
-                      <th className="py-2 px-4 font-medium text-right">Change at low point</th>
-                      <th className="py-2 px-4 font-medium text-right">Change at finish</th>
-                      <th className="py-2 px-4 font-medium">Coverage</th>
+                      <th className="py-1.5 px-3.5 font-medium">Folder</th>
+                      <th className="py-1.5 px-3.5 font-medium text-right">Change at low point</th>
+                      <th className="py-1.5 px-3.5 font-medium text-right">Change at finish</th>
+                      <th className="py-1.5 px-3.5 font-medium">Coverage</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -875,42 +875,45 @@ export function App() {
                         className="border-b"
                         style={{borderColor: 'var(--border)'}}
                       >
-                        <td className="py-2.5 px-4 font-medium">
+                        <td className="py-1.5 px-3.5 font-medium">
                           {resultDisplayLabels[index] ?? folder.label}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono-num">
+                        <td className="py-1.5 px-3.5 text-right font-mono-num">
                           {formatSignedUsageGb(folder.peakChange)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono-num">
+                        <td className="py-1.5 px-3.5 text-right font-mono-num">
                           {formatSignedUsageGb(folder.finalChange)}
                         </td>
-                        <td className="py-2.5 px-4 text-xs" style={{color: 'var(--muted)'}}>
+                        <td className="py-1.5 px-3.5 text-[11px]" style={{color: 'var(--muted)'}}>
                           {formatFolderNote(folder)}
                         </td>
                       </tr>
                     ))}
                     <tr>
-                      <td className="py-2.5 px-4 font-medium">Outside watched folders</td>
-                      <td className="py-2.5 px-4 text-right font-mono-num" style={{color: 'var(--dim)'}}>
+                      <td className="py-1.5 px-3.5 font-medium">Outside watched folders</td>
+                      <td className="py-1.5 px-3.5 text-right font-mono-num" style={{color: 'var(--dim)'}}>
                         —
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono-num">
+                      <td className="py-1.5 px-3.5 text-right font-mono-num">
                         {formatSignedUsageGb(resultView.unexplainedFinal)}
                       </td>
-                      <td className="py-2.5 px-4 text-xs" style={{color: 'var(--dim)'}}>
+                      <td className="py-1.5 px-3.5 text-[11px]" style={{color: 'var(--dim)'}}>
                         Volume change minus watched folder totals
                       </td>
                     </tr>
                   </tbody>
                 </table>
-                <p className="px-4 py-2.5 text-xs border-t" style={{color: 'var(--dim)', borderColor: 'var(--border)'}}>
+                <p
+                  className="px-3.5 py-1.5 text-[11px] border-t"
+                  style={{color: 'var(--dim)', borderColor: 'var(--border)'}}
+                >
                   Logical file sizes (hard links may be counted more than once) across each scan
                   interval, not one instant. Cloud-only files are excluded.
                 </p>
               </div>
             )}
 
-            <p className="text-xs" style={{color: 'var(--dim)'}}>
+            <p className="text-[11px]" style={{color: 'var(--dim)'}}>
               A shorter spike could have happened between samples.
             </p>
           </section>

@@ -229,5 +229,5 @@ export function SpaceChart({
     instance.setOption(option, {notMerge: true})
   }, [points, peak, scanIntervals, isDark, reducedMotion])
 
-  return <div ref={containerRef} className="h-56 w-full" role="img" aria-label={ariaLabel} />
+  return <div ref={containerRef} className="h-44 w-full" role="img" aria-label={ariaLabel} />
 }
