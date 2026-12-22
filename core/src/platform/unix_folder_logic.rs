@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::error::CoreError;
 use crate::folder::{BatchDedupState, DedupError, FileIdentity, ScanBatchOutcome, ScanBudget};
-use crate::model::{FolderObservation, VolumeId, MAX_ELAPSED_MS, MAX_SCAN_DEPTH};
+use crate::model::{FolderObservation, VolumeId, MAX_ELAPSED_MS};
 use crate::record::Cancellation;
 
 /// Apple `<sys/stat.h>` `SF_DATALESS` flag indicating an unmaterialized cloud placeholder.
@@ -493,6 +493,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::model::MAX_SCAN_DEPTH;
     use crate::record::CancelToken;
 
     fn base_stat(file_type: UnixFileType) -> UnixStatSnapshot {
