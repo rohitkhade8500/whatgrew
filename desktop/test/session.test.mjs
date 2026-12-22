@@ -47,9 +47,135 @@ test('invalid wire data cannot reach the chart', () => {
     invalid.samples[0].available_bytes=value
     assert.throws(()=>readSession(invalid),/byte|baseline/i)
   }
-  assert.throws(()=>readSession({...base,version:2}),/version/)
+  assert.throws(()=>readSession({...base,version:3}),/version/)
+  assert.throws(()=>readSession({...base,version:2}),/fields/)
   assert.throws(()=>readSession({...base,drive:'unrequested field'}),/fields/)
   assert.throws(()=>readSession({...base,summary:{...base.summary,net_bytes:'0'}}),/net_bytes/)
   base.samples[1].elapsed_ms=0
   assert.throws(()=>readSession(base),/time/)
+})
+
+function obs(started_ms, finished_ms, bytes, extra = {}) {
+  const complete = bytes !== null
+  return {
+    started_ms,
+    finished_ms,
+    bytes,
+    files: complete ? 2 : 0,
+    unreadable_dirs: complete ? 0 : 1,
+    cloud_only_files: 0,
+    complete,
+    ...extra,
+  }
+}
+
+test('v2 session computes folder peak/final changes, ties, and unexplained bytes', () => {
+  const v2 = {
+    version: 2,
+    samples: [
+      {elapsed_ms: 0, available_bytes: '1000'},
+      {elapsed_ms: 5000, available_bytes: '960'},
+      {elapsed_ms: 10000, available_bytes: '985'},
+    ],
+    folders: [
+      {
+        label: 'build',
+        observations: [
+          obs(0, 500, '100'),
+          obs(4000, 5000, '130'),
+          obs(5000, 6000, '140'),
+          obs(9500, 10000, '120', {cloud_only_files: 2}),
+        ],
+      },
+      {
+        label: 'cache',
+        observations: [
+          obs(0, 200, '500'),
+          obs(9800, 10000, '490'),
+        ],
+      },
+    ],
+    summary: {
+      peak_bytes: '40',
+      peak_at_ms: 5000,
+      net_bytes: '15',
+      returned_bytes: '25',
+      incomplete: false,
+      folders: [
+        {peak_change_bytes: '30', final_change_bytes: '20'},
+        {peak_change_bytes: '0', final_change_bytes: '-10'},
+      ],
+      unexplained_final_bytes: '5',
+    },
+  }
+
+  const view = readSession(v2)
+  assert.equal(view.version, 2)
+  assert.equal(view.folders.length, 2)
+  assert.equal(view.folders[0].peakChange, 30n)
+  assert.equal(view.folders[0].finalChange, 20n)
+  assert.equal(view.folders[0].cloudOnlyFiles, 2)
+  assert.equal(view.folders[1].peakChange, 0n)
+  assert.equal(view.folders[1].finalChange, -10n)
+  assert.equal(view.unexplainedFinal, 5n)
+  assert.deepEqual(view.scanIntervals, [
+    {startMs: 0, endMs: 500},
+    {startMs: 4000, endMs: 6000},
+    {startMs: 9500, endMs: 10000},
+  ])
+})
+
+test('v2 session propagates nulls for incomplete folder observations and rejects mismatches', () => {
+  const base = {
+    version: 2,
+    samples: [
+      {elapsed_ms: 0, available_bytes: '100'},
+      {elapsed_ms: 1000, available_bytes: '80'},
+      {elapsed_ms: 2000, available_bytes: '90'},
+    ],
+    folders: [
+      {
+        label: 'logs',
+        observations: [obs(0, 100, '10'), obs(900, 1100, '28'), obs(1900, 2000, null)],
+      },
+    ],
+    summary: {
+      peak_bytes: '20',
+      peak_at_ms: 1000,
+      net_bytes: '10',
+      returned_bytes: '10',
+      incomplete: false,
+      folders: [{peak_change_bytes: '18', final_change_bytes: null}],
+      unexplained_final_bytes: null,
+    },
+  }
+
+  const view = readSession(base)
+  assert.equal(view.folders[0].incomplete, true)
+  assert.equal(view.folders[0].peakChange, 18n)
+  assert.equal(view.folders[0].finalChange, null)
+  assert.equal(view.unexplainedFinal, null)
+
+  // Summary mismatch rejected.
+  const badSummary = structuredClone(base)
+  badSummary.summary.folders[0].peak_change_bytes = '0'
+  assert.throws(() => readSession(badSummary), /peak_change_bytes/)
+
+  // Overlapping observations rejected.
+  const overlap = structuredClone(base)
+  overlap.folders[0].observations[1].started_ms = 50
+  assert.throws(() => readSession(overlap), /Overlapping/)
+
+  // complete=false with non-null bytes rejected.
+  const badComplete = structuredClone(base)
+  badComplete.folders[0].observations[2].bytes = '1'
+  assert.throws(() => readSession(badComplete), /complete/)
+
+  // Path-like label rejected.
+  const badLabel = structuredClone(base)
+  badLabel.folders[0].label = 'a/b'
+  assert.throws(() => readSession(badLabel), /label/)
+
+  // v1 with folders field rejected.
+  assert.throws(() => readSession({...session(['40', '16'], '24', 1, '24', '0', false), folders: []}), /fields/)
 })
