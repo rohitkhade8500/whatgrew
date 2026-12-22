@@ -171,6 +171,11 @@ test('v2 session propagates nulls for incomplete folder observations and rejects
   badComplete.folders[0].observations[2].bytes = '1'
   assert.throws(() => readSession(badComplete), /complete/)
 
+  // complete=true with unreadable_dirs > 0 rejected.
+  const badUnreadable = structuredClone(base)
+  badUnreadable.folders[0].observations[0].unreadable_dirs = 1
+  assert.throws(() => readSession(badUnreadable), /unreadable/)
+
   // Path-like label rejected.
   const badLabel = structuredClone(base)
   badLabel.folders[0].label = 'a/b'

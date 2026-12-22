@@ -563,6 +563,7 @@ pub fn record_session_with_folders<S: FolderScanner>(
     let wait_signal = StopOrCancel { cancel, stop };
     let mut min_bytes = baseline.available_bytes;
     let mut last_low_trigger_bytes = baseline.available_bytes;
+    let mut abnormal_end = false;
 
     let mut scheduler = if folders.is_empty() {
         None
@@ -640,6 +641,7 @@ pub fn record_session_with_folders<S: FolderScanner>(
                     observer,
                 )?;
                 last_elapsed_ms = wake_ms;
+                abnormal_end = true;
                 break;
             }
         }
@@ -699,6 +701,7 @@ pub fn record_session_with_folders<S: FolderScanner>(
                         observer,
                     )?;
                     last_elapsed_ms = sample_ms;
+                    abnormal_end = true;
                     break;
                 }
             }
@@ -776,6 +779,7 @@ pub fn record_session_with_folders<S: FolderScanner>(
                     observer,
                 )?;
                 last_elapsed_ms = sample_ms;
+                abnormal_end = true;
                 break;
             }
         }
@@ -802,7 +806,11 @@ pub fn record_session_with_folders<S: FolderScanner>(
             Ok(SessionDocument::V1(v1))
         }
         Some(sched) => {
-            let all_obs = sched.finish(cancel, last_elapsed_ms, scan_status)?;
+            let all_obs = if abnormal_end {
+                sched.abort_and_append_incomplete(last_elapsed_ms, scan_status)
+            } else {
+                sched.finish(cancel, last_elapsed_ms, scan_status)?
+            };
             let folder_inputs = folders
                 .iter()
                 .zip(all_obs)

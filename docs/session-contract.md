@@ -47,6 +47,7 @@ The fixture folders balance exactly for illustration. Real volume and folder mea
 - Sizes are logical file sizes, not allocated clusters.
 - Hard links (for example, `pnpm` stores) may be counted more than once.
 - Folder scans take time, so folder numbers describe the scan interval (`started_ms` through `finished_ms`), not one instant.
-- Cloud-only or offline placeholder files are counted in `cloud_only_files` and excluded from logical `bytes`, and unreadable directories mark the observation incomplete (`bytes: null`).
+- Cloud-only or offline placeholder files are counted in `cloud_only_files` and excluded from both `files` and logical `bytes` (`files` counts measured local files only). Unreadable directories mark the observation incomplete (`bytes: null`), and replay rejects `complete: true` when `unreadable_dirs > 0`.
+- The scanner never reads file contents or writes; it opens metadata-only handles to get current sizes so NTFS does not report stale directory-entry sizes for actively growing files.
 
 Shared reports use fixed categories, relative times, sizes and coverage. Omit raw paths, filenames, usernames, command lines, custom names, notes, volume identifiers and file contents. Require a preview and an explicit local copy or export action. Do not transmit reports automatically.

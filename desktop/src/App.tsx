@@ -127,6 +127,15 @@ function formatFolderNote(folder: FolderView): string {
   return parts.length > 0 ? parts.join(' · ') : 'Complete'
 }
 
+function formatDisplayLabels(labels: string[]): string[] {
+  const seen = new Map<string, number>()
+  return labels.map((label) => {
+    const count = (seen.get(label) ?? 0) + 1
+    seen.set(label, count)
+    return count === 1 ? label : `${label} (${count})`
+  })
+}
+
 export function App() {
   const isDark = useMediaPreference('(prefers-color-scheme: dark)')
   const reducedMotion = useMediaPreference('(prefers-reduced-motion: reduce)')
@@ -265,6 +274,23 @@ export function App() {
       }
     }
   }, [loadValidatedSession])
+
+  const handleDriveChange = async (nextDrive: string) => {
+    setError(null)
+    if (nextDrive === selectedDrive) return
+    setSelectedDrive(nextDrive)
+    if (watchedFolders.length > 0) {
+      setWatchedFolders([])
+      setNotice('Folders were cleared because the drive changed.')
+      try {
+        await invoke('clear_folders')
+      } catch {
+        // Keep the UI cleared and still surface the drive-change notice.
+      }
+    } else {
+      setNotice(null)
+    }
+  }
 
   const handleAddFolder = async () => {
     setError(null)
@@ -418,6 +444,15 @@ export function App() {
     [resultView]
   )
 
+  const watchedDisplayLabels = useMemo(
+    () => formatDisplayLabels(watchedFolders.map((folder) => folder.label)),
+    [watchedFolders]
+  )
+  const resultDisplayLabels = useMemo(
+    () => formatDisplayLabels((resultView?.folders ?? []).map((folder) => folder.label)),
+    [resultView]
+  )
+
   const recordingStatusText =
     stopping || scanFinishing
       ? hasFoldersInRun || scanFinishing
@@ -497,7 +532,7 @@ export function App() {
                 <select
                   id="drive-select"
                   value={selectedDrive}
-                  onChange={(event) => setSelectedDrive(event.target.value)}
+                  onChange={(event) => void handleDriveChange(event.target.value)}
                   disabled={drives.length === 0}
                   className="w-full rounded-lg border px-3 py-2 text-sm"
                   style={{
@@ -562,24 +597,27 @@ export function App() {
                 </div>
                 {watchedFolders.length > 0 ? (
                   <ul className="mt-2.5 space-y-1.5">
-                    {watchedFolders.map((folder) => (
-                      <li
-                        key={folder.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
-                        style={{backgroundColor: 'var(--bg)', borderColor: 'var(--border)'}}
-                      >
-                        <span className="truncate font-medium">{folder.label}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveFolder(folder.id)}
-                          aria-label={`Remove ${folder.label}`}
-                          className="shrink-0 underline underline-offset-2 cursor-pointer"
-                          style={{color: 'var(--muted)'}}
+                    {watchedFolders.map((folder, index) => {
+                      const displayLabel = watchedDisplayLabels[index] ?? folder.label
+                      return (
+                        <li
+                          key={folder.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+                          style={{backgroundColor: 'var(--bg)', borderColor: 'var(--border)'}}
                         >
-                          Remove
-                        </button>
-                      </li>
-                    ))}
+                          <span className="truncate font-medium">{displayLabel}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveFolder(folder.id)}
+                            aria-label={`Remove ${displayLabel}`}
+                            className="shrink-0 underline underline-offset-2 cursor-pointer"
+                            style={{color: 'var(--muted)'}}
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      )
+                    })}
                   </ul>
                 ) : (
                   <p className="mt-1.5 text-xs" style={{color: 'var(--dim)'}}>
@@ -837,7 +875,9 @@ export function App() {
                         className="border-b"
                         style={{borderColor: 'var(--border)'}}
                       >
-                        <td className="py-2.5 px-4 font-medium">{folder.label}</td>
+                        <td className="py-2.5 px-4 font-medium">
+                          {resultDisplayLabels[index] ?? folder.label}
+                        </td>
                         <td className="py-2.5 px-4 text-right font-mono-num">
                           {formatSignedUsageGb(folder.peakChange)}
                         </td>

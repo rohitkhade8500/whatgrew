@@ -619,6 +619,9 @@ impl<'a> Parser<'a> {
         if complete != bytes.is_some() {
             return Err(CoreError::InvalidSchema);
         }
+        if complete && unreadable_dirs > 0 {
+            return Err(CoreError::InvalidSchema);
+        }
 
         Ok(FolderObservation {
             started_ms,
@@ -1073,6 +1076,11 @@ mod tests {
         let v2_bad_complete = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":false}]}]}"#;
         assert_eq!(
             parse_session_document(v2_bad_complete),
+            Err(CoreError::InvalidSchema)
+        );
+        let v2_complete_with_unreadable = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":1,"unreadable_dirs":1,"cloud_only_files":0,"complete":true}]}]}"#;
+        assert_eq!(
+            parse_session_document(v2_complete_with_unreadable),
             Err(CoreError::InvalidSchema)
         );
         let v2_bad_obs_extra = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":true,"extra":1}]}]}"#;

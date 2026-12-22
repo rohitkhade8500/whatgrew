@@ -89,6 +89,9 @@ pub fn compute_summary_v2(
             if obs.complete != obs.bytes.is_some() {
                 return Err(CoreError::InvalidSchema);
             }
+            if obs.complete && obs.unreadable_dirs > 0 {
+                return Err(CoreError::InvalidSchema);
+            }
 
             if let Some(bytes) = obs.bytes {
                 // Exact midpoint distance without rounding: |(started + finished) - 2 * peak_at|.
@@ -547,6 +550,19 @@ mod tests {
         assert_eq!(
             compute_summary_v2(&vol, &reversed),
             Err(CoreError::InvalidTimestamp)
+        );
+
+        let mut complete_unreadable = obs(0, 100, Some(1));
+        complete_unreadable.unreadable_dirs = 1;
+        assert_eq!(
+            compute_summary_v2(
+                &vol,
+                &[FolderInput {
+                    label: "a".to_string(),
+                    observations: vec![complete_unreadable],
+                }]
+            ),
+            Err(CoreError::InvalidSchema)
         );
 
         let mut mismatch_obs = obs(0, 100, Some(1));

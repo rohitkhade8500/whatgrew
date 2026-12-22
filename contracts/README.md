@@ -68,12 +68,13 @@ v2 input has the v1 fields (`version: 2`, `samples`) plus `"folders"`, bounded t
   - `started_ms`: integer in `0..=9,007,199,254,740,991`
   - `finished_ms`: integer in `0..=9,007,199,254,740,991`, with `started_ms <= finished_ms`
   - `bytes`: canonical unsigned decimal `u64` string or `null`
-  - `files`: integer in `0..=9,007,199,254,740,991`
+  - `files`: integer in `0..=9,007,199,254,740,991` (measured local files only; cloud-only placeholders are excluded from both `files` and `bytes`)
   - `unreadable_dirs`: integer in `0..=9,007,199,254,740,991`
   - `cloud_only_files`: integer in `0..=9,007,199,254,740,991`
   - `complete`: boolean
 - Observations within each folder are ordered by `started_ms` and must not overlap (`obs[i].started_ms >= obs[i - 1].finished_ms`).
 - `bytes` is `null` if and only if `complete` is `false`.
+- An observation with `complete: true` must have `unreadable_dirs == 0` (reject otherwise).
 
 ### v2 output and summary
 
@@ -92,7 +93,7 @@ Growth is positive for `peak_change_bytes` and `final_change_bytes` (`current - 
 
 ### Folder scan limits (recorder behavior)
 
-- Iterative walk only (no recursion), never follows symlinks, junctions, or any reparse point, never opens files, and never writes to disk.
-- Files marked with `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` (`0x400000`), `FILE_ATTRIBUTE_RECALL_ON_OPEN` (`0x40000`), or `FILE_ATTRIBUTE_OFFLINE` (`0x1000`) are counted in `cloud_only_files`, not in `bytes`.
+- Iterative walk only (no recursion), never follows symlinks, junctions, or any reparse point, and never reads file contents or writes; opens metadata-only handles to get current sizes.
+- Files marked with `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` (`0x400000`), `FILE_ATTRIBUTE_RECALL_ON_OPEN` (`0x40000`), or `FILE_ATTRIBUTE_OFFLINE` (`0x1000`) are counted in `cloud_only_files`, and excluded from both `files` and `bytes` (`files` counts measured local files only).
 - Unreadable directories are counted in `unreadable_dirs`; an observation is `complete: true` only when `unreadable_dirs == 0` and the scan finishes within budget (2,000,000 entries and 60 seconds per scan; cancelled every 1,000 entries).
-- Scheduling runs on one scanner worker thread separate from volume sampling: start scan after the volume baseline, a low-point scan when free space hits a new minimum at least 64 MiB below the previous low-point trigger while no scan is in flight, and an end scan after the final volume observation. Stop and normal finish wait for the end scan within its budget; cancel aborts everything.
+- Scheduling runs on one scanner worker thread separate from volume sampling: start scan after the volume baseline, a low-point scan when free space hits a new minimum at least 64 MiB below the previous low-point trigger while no scan is in flight, and an end scan after the final volume observation. Stop and normal finish wait for the end scan within its budget; cancel aborts everything. If the volume loop ends abnormally (`IdentityChanged`, `DriveLost`, or a wall-clock jump), any in-flight scan is cancelled, no end scan is started, and one incomplete observation is appended per folder at the final volume timestamp.

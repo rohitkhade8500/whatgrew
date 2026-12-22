@@ -111,6 +111,9 @@ function readFoldersV2(rawFolders, peakAtMs, net, summary) {
       if (obs.complete !== (obs.bytes !== null)) {
         throw new TypeError('Inconsistent folder observation bytes and complete flag')
       }
+      if (obs.complete && obs.unreadable_dirs > 0) {
+        throw new TypeError('Complete folder observation cannot have unreadable directories')
+      }
 
       const bytes = obs.bytes === null ? null : parseBytes(obs.bytes)
       if (!obs.complete) folderIncomplete = true

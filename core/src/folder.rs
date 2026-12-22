@@ -145,8 +145,8 @@ fn is_cloud_only(meta: &Metadata) -> bool {
 ///
 /// - Uses an explicit directory stack (no recursion).
 /// - Never follows symlinks, junctions, or any reparse point.
-/// - Never opens files and never writes to disk.
-/// - Excludes cloud-only / offline placeholder files from `bytes`, counting them in `cloud_only_files`.
+/// - Never reads file contents or writes; opens metadata-only handles to get current sizes.
+/// - Excludes cloud-only / offline placeholder files from `bytes` and `files`, counting them in `cloud_only_files`.
 /// - Enforces entry and duration budgets, checking cancellation every `cancel_check_interval` entries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FsFolderScanner;
@@ -231,8 +231,9 @@ impl FolderScanner for FsFolderScanner {
                     }
                 };
 
-                // On Windows, `DirEntry::metadata()` does not follow symlinks or junctions.
-                // Using `symlink_metadata` on Unix as well guarantees consistency.
+                // `fs::symlink_metadata` opens a metadata-only handle (no read/write access) so
+                // NTFS reports current sizes instead of lazily updated directory-entry sizes,
+                // without following symlinks or junctions.
                 let meta = match fs::symlink_metadata(entry.path()) {
                     Ok(m) => m,
                     Err(_) => {
@@ -660,6 +661,22 @@ impl FolderScheduler {
         }
         status.on_scan_state(false, false);
         Ok(std::mem::take(&mut self.observations))
+    }
+
+    /// Cancels any in-flight scan without starting an end scan and appends one incomplete
+    /// observation per folder at `timestamp_ms`.
+    pub(crate) fn abort_and_append_incomplete(
+        mut self,
+        timestamp_ms: u64,
+        status: &mut dyn ScanStatusObserver,
+    ) -> Vec<Vec<FolderObservation>> {
+        self.worker_cancel.cancel();
+        self.abandoned = true;
+        self.in_flight = false;
+        self.req_tx.take();
+        self.record_incomplete_batch(timestamp_ms);
+        status.on_scan_state(false, false);
+        std::mem::take(&mut self.observations)
     }
 
     pub(crate) fn cancel_now(&mut self) {

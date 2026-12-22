@@ -108,6 +108,16 @@ fn remove_folder(state: State<'_, AppState>, id: u64) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn clear_folders(state: State<'_, AppState>) -> Result<(), String> {
+    let mut store = state
+        .folders
+        .lock()
+        .map_err(|_| "Folder state is unavailable".to_string())?;
+    store.entries.clear();
+    Ok(())
+}
+
+#[tauri::command]
 fn start_recording(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -233,6 +243,7 @@ pub fn run() {
             list_drives,
             pick_folder,
             remove_folder,
+            clear_folders,
             start_recording,
             stop_recording,
             cancel_recording,

@@ -1238,3 +1238,86 @@ fn empty_folder_list_returns_v1_session() {
     assert!(matches!(doc, SessionDocument::V1(_)));
     assert!(scan_status.states.is_empty());
 }
+
+#[test]
+fn abnormal_volume_end_skips_end_scan_and_appends_incomplete_observation() {
+    let cases = [
+        (
+            "identity_changed",
+            Err(SampleReadError::IdentityChanged),
+            None,
+        ),
+        ("drive_lost", Err(SampleReadError::DriveLost), None),
+        ("wall_jump", Ok(90), Some((2, 60_000))),
+    ];
+
+    for (tag, tick2_res, wall_jump) in cases {
+        let (dir, folders) = one_temp_validated_folder(tag);
+        let cancel = CancelToken::new();
+        let stop = StopToken::new();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let mut fake = FakeClock::with_wakes(&[1_000, 2_000, 3_000]);
+        fake.wall_jump_on_wait = wall_jump;
+        let mut clock = SyncedClock {
+            inner: fake,
+            // Wait for the start scan before tick 1 wakes so we deterministically verify
+            // only 1 scan (start) was requested and no end scan ran.
+            sync_on_wait: VecDeque::from([(1, 1)]),
+            finished_rx,
+            last_seen: 0,
+        };
+        let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 1_000, vec![Ok(990), tick2_res]);
+        let outcomes = Arc::new(Mutex::new(VecDeque::from([ScanOutcome {
+            bytes: Some(500),
+            files: 1,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        }])));
+        let calls = Arc::new(Mutex::new(0usize));
+        let scanner = SyncedScanner {
+            outcomes,
+            calls: Arc::clone(&calls),
+            finished_tx,
+        };
+        let mut sample_obs = RecordingObserver { seen: Vec::new() };
+        let mut scan_status = StatusRecorder { states: Vec::new() };
+
+        let doc = record_session_with_folders(
+            5,
+            &mut clock,
+            &mut volume,
+            &cancel,
+            &stop,
+            &mut sample_obs,
+            &folders,
+            scanner,
+            ScanBudget::default(),
+            Arc::new(|| 50),
+            &mut scan_status,
+        )
+        .unwrap();
+
+        let SessionDocument::V2(v2) = doc else {
+            panic!("expected v2 document for {tag}");
+        };
+        assert_eq!(*calls.lock().unwrap(), 1, "no end scan allowed for {tag}");
+        assert!(
+            !scan_status.states.contains(&(true, true)),
+            "finishing scan state must not fire for {tag}"
+        );
+        assert_eq!(*scan_status.states.last().unwrap(), (false, false), "{tag}");
+        let obs = &v2.folders[0].observations;
+        assert_eq!(obs.len(), 2, "{tag}");
+        assert!(obs[0].complete, "{tag}");
+        assert!(!obs[1].complete, "{tag}");
+        assert_eq!(obs[1].bytes, None, "{tag}");
+        assert_eq!(obs[1].started_ms, 2_000, "{tag}");
+        assert_eq!(obs[1].finished_ms, 2_000, "{tag}");
+        assert_eq!(v2.summary.folders[0].final_change_bytes, None, "{tag}");
+        assert_eq!(v2.summary.unexplained_final_bytes, None, "{tag}");
+        assert!(v2.summary.incomplete, "{tag}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
