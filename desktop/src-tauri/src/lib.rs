@@ -151,10 +151,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .on_window_event(|window, event| {
-            if matches!(
-                event,
-                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
-            ) {
+            // Handle only `CloseRequested` (not `Destroyed`) so a hung probe never blocks twice (M2-2).
+            if matches!(event, WindowEvent::CloseRequested { .. }) {
                 if let Some(state) = window.try_state::<AppState>() {
                     state.controller.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
                 }
@@ -176,7 +174,7 @@ pub fn run() {
     };
 
     app.run(|app_handle, event| {
-        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+        if matches!(event, RunEvent::ExitRequested { .. }) {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.controller.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
             }

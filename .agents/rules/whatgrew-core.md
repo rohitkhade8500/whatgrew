@@ -5,7 +5,7 @@ description: WhatGrew M1 recorder implementation in core/
 
 # Gemini Helium · M1 implementation
 
-This is an implementation assignment. Read AGENTS.md, TEAM.md, docs/session-contract.md and contracts/README.md. For M2, write only under core/, tools/, contracts/README.md, docs/session-contract.md and desktop/ (do not edit qa/, reviews/ or preview/). The Rust crate is independent, with core/Cargo.toml, a library, a thin whatgrew CLI and a lockfile. Keep native code behind platform-specific compilation boundaries.
+This is an implementation assignment. Read AGENTS.md, TEAM.md, docs/session-contract.md and contracts/README.md. For M3, write only under core/, tools/, desktop/, contracts/ and docs/session-contract.md (do not edit qa/, reviews/ or preview/). The Rust crate is independent, with core/Cargo.toml, a library, a thin whatgrew CLI and a lockfile. Keep native code behind platform-specific compilation boundaries.
 
 1. Check cargo, rustc, rustup, the MSVC linker and the Windows SDK. Check the user Cargo directory and Visual Studio discovery tools if PATH is incomplete. If unavailable, give the precise missing components and continue writing code and tests. Do not install system software or report an unrun build as passed.
 2. Implement replay first. Separate the state machine and typed measurements from I/O. Inject time and volume providers for deterministic tests. Match v1 exactly. Compute signed differences with i128 or equivalent. No hardcoded fixture answers. Reject malformed, oversized and out-of-order inputs without panicking. Keep diagnostics free of personal information.

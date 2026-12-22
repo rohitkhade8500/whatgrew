@@ -105,47 +105,44 @@ impl RecordingController {
         let cancel = CancelToken::new();
         let stop = StopToken::new();
         let cancelled = Arc::new(AtomicBool::new(false));
-        let run_id = {
-            let mut guard = self
-                .inner
-                .lock()
-                .map_err(|_| "Recording controller is unavailable")?;
-            if guard.state == RecorderState::Recording {
-                return Err("A recording is already running");
-            }
-            guard.run_id = guard.run_id.wrapping_add(1);
-            let id = guard.run_id;
-            guard.state = RecorderState::Recording;
-            guard.active = Some(ActiveRun {
-                cancel: cancel.clone(),
-                stop: stop.clone(),
-                cancelled: Arc::clone(&cancelled),
-                handle: None,
-            });
-            id
-        };
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Recording controller is unavailable")?;
+        if guard.state == RecorderState::Recording {
+            return Err("A recording is already running");
+        }
+        guard.run_id = guard.run_id.wrapping_add(1);
+        let run_id = guard.run_id;
+        guard.state = RecorderState::Recording;
 
         let recorder = Arc::clone(&self.recorder);
         let inner = Arc::clone(&self.inner);
         let emit_lock = Arc::clone(&self.emit_lock);
         let emit_cell = Arc::new(Mutex::new(emit));
+        let thread_cancel = cancel.clone();
+        let thread_stop = stop.clone();
+        let thread_cancelled = Arc::clone(&cancelled);
 
+        // Spawn while holding `inner` so `cancel_and_wait()` can never observe `Recording`
+        // with a missing `JoinHandle` (M2-1). The worker never locks `inner` before finishing
+        // `recorder(...)`.
         let spawned = thread::Builder::new()
             .name("whatgrew-desktop-recorder".to_string())
             .spawn(move || {
                 let mut observer = EmitObserver {
-                    cancelled: Arc::clone(&cancelled),
+                    cancelled: Arc::clone(&thread_cancelled),
                     emit_lock: Arc::clone(&emit_lock),
                     emit: Arc::clone(&emit_cell),
                 };
 
-                let outcome = recorder(drive, seconds, &cancel, &stop, &mut observer);
+                let outcome = recorder(drive, seconds, &thread_cancel, &thread_stop, &mut observer);
 
                 // Linearize terminal state transition and terminal event emission with cancel().
                 let Ok(_emit_guard) = emit_lock.lock() else {
                     return;
                 };
-                if cancelled.load(Ordering::Acquire) {
+                if thread_cancelled.load(Ordering::Acquire) {
                     if let Ok(mut guard) = inner.lock() {
                         if guard.run_id == run_id {
                             guard.state = RecorderState::Idle;
@@ -188,22 +185,17 @@ impl RecordingController {
 
         match spawned {
             Ok(handle) => {
-                if let Ok(mut guard) = self.inner.lock() {
-                    if guard.run_id == run_id {
-                        if let Some(active) = guard.active.as_mut() {
-                            active.handle = Some(handle);
-                        }
-                    }
-                }
+                guard.active = Some(ActiveRun {
+                    cancel,
+                    stop,
+                    cancelled,
+                    handle: Some(handle),
+                });
                 Ok(())
             }
             Err(_) => {
-                if let Ok(mut guard) = self.inner.lock() {
-                    if guard.run_id == run_id {
-                        guard.state = RecorderState::Failed;
-                        guard.active = None;
-                    }
-                }
+                guard.state = RecorderState::Failed;
+                guard.active = None;
                 Err("Could not start recording thread")
             }
         }
