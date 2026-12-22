@@ -11,7 +11,78 @@ Scope for M3: `core/`, `tools/`, `desktop/`, `contracts/`, and `docs/session-con
 - [x] Step 2 · Dry run of offline desktop build workload (free space check, timing, final size, cleanup)
 - [x] Step 3 · Real recorded demo (`C:`, 300 s, `wg-demo-target`), `docs/demo/demo-session.json`, and 4 new screenshots
 - [x] Step 4 · Honest `README.md` caption with real numbers and `preview/` prototype link
-- [ ] Step 5 · Rerun all checks (598 QA), `npm run tauri build`, and final M5 handoff
+- [x] Step 5 · Rerun all checks (598 QA), `npm run tauri build`, and final M5 handoff
+
+## M5 Handoff (real launch demo + release polish)
+
+Status: **M5 is complete and committed step-by-step in local git with zero remotes/pushes. All findings from `reviews/m4.md` (M4-1 through M4-4) are resolved, the real 2.43 GB build demo and 4 crisp 125%-scaled native screenshots are saved, every check passed offline (598/598 QA), and the Windows NSIS installer rebuilt cleanly with zero identifier warnings.**
+
+Scope for M5: `core/`, `tools/`, `desktop/`, `contracts/`, `docs/`, `preview/README.md` (new file only), root `README.md`, `CONTRIBUTING.md`, `.github/`, and `.gitignore` + `git rm WhatGrew-Preview.zip`. `qa/`, `reviews/`, and `website/` were not edited (`reviews/m3.md` and `reviews/m4.md` remain untracked as left by the reviewer).
+
+### M4 review fixes (`reviews/m4.md`)
+
+- **M4-1 (launch demo & honest README):** Replaced `docs/demo/demo-session.json` and all 4 screenshots (`idle.png`, `recording.png`, `result.png`, `result-light.png`) with a real offline debug build of `desktop/src-tauri` showing **2.43 GB** peak, **1.97 GB** returned, and **0.46 GB** remaining. Updated root `README.md` caption with the exact figures displayed by the app.
+- **M4-2 (bundle identifier):** Changed `desktop/src-tauri/tauri.conf.json` identifier from `dev.whatgrew.app` to `dev.whatgrew.desktop`. Confirmed the Tauri bundler `.app` suffix warning is gone.
+- **M4-3 (repo hygiene):** Removed `WhatGrew-Preview.zip` via `git rm`, added it to `.gitignore`, created `preview/README.md` (`"Design prototype with simulated data. Not the real app."`), and linked it from root `README.md` as `"design prototype (simulated data)"`.
+- **M4-4 (compact 960×680 @ 125% layout):** Tightened header (`h-11`), main padding (`py-3`), chart height (`h-44` in `SpaceChart.tsx`), Result spacing (`space-y-2.5`), cards, and `"What grew"` table padding in `desktop/src/App.tsx`. Verified via native screenshot at default `960×680` with `--force-device-scale-factor=1.25` (`client=1200x850`): full v2 Result fits with zero scrollbar.
+
+### Chosen workload and dry run (Step 2)
+
+- **Free space on `C:`:** `332.01 GB` decimal (`309.23 GiB`), well above the 20 GB minimum.
+- **Chosen command:** `cargo build --offline --manifest-path desktop/src-tauri/Cargo.toml --target-dir %TEMP%\wg-demo-target` (primary debug variant; no fallback needed because it succeeded offline in `101.06 s`, well under the 220 s limit).
+- **Dry-run duration:** `101.06 s` (exit `0`).
+- **Dry-run final size:** `2,833,803,526` bytes (`2.834 GB` decimal / `2.64 GiB`).
+  - `debug\deps`: not present in this Cargo version (`1.100.1`).
+  - `debug\build`: `2,037,039,295` bytes (`2.037 GB` decimal).
+  - `debug\incremental`: `362,844,691` bytes (`0.363 GB` decimal).
+  - Remaining (final exe + other files): `433,919,540` bytes (`0.434 GB` decimal).
+- `%TEMP%\wg-demo-target` deleted immediately after measuring.
+
+### Real recorded demo (Step 3)
+
+- Take 1 completed the `cargo build --offline` in `1m 55s`, but the automation script aborted because PowerShell 5.1 leaves `$buildProc.ExitCode` null unless `$buildProc.Handle` is cached beforehand. One retry was executed with `$null = $buildProc.Handle` and succeeded cleanly.
+- **Timeline:** 300 s run on `C:` watching `%TEMP%\wg-demo-target`; build started at `5 s`, `recording.png` captured mid-build at `55 s`, build exited `0` at `117 s` (`1m 51s`), pre-deletion folder total `2,833,737,802` bytes (`2.834 GB`), `debug\build` and `debug\incremental` deleted at `136 s` (`debug\deps` absent), `Stop` pressed at `157 s`, and `%TEMP%\wg-demo-target` deleted completely afterwards (`TEMP_DEMO_EXISTS=False`).
+- Note on saving: the Windows Save dialog saved the file under its default filename `whatgrew-session.json` (`11,536` bytes), which was then moved to `docs/demo/demo-session.json` and privacy-scanned (`0` matches).
+- **Exact session figures (`whatgrew.exe replay docs/demo/demo-session.json`):**
+  - Format: `version = 2`, `158` samples, duration `156,860 ms` (`2:36` as shown in app), `incomplete = false`.
+  - Volume peak: `2,427,092,992` bytes (**`2.43 GB`**) at `119,001 ms` (**`1:59`**).
+  - Volume returned: `1,970,331,648` bytes (**`1.97 GB`**).
+  - Volume net / still used: `456,761,344` bytes (**`0.46 GB`**).
+  - `wg-demo-target` (`22` observations; `first_obs` `0` bytes complete, `last_obs` `433,902,979` bytes / `9` files complete; `1` mid-build scan `#4` at `26,002–26,443 ms` had `unreadable_dirs: 1` / `complete: false` during active compilation):
+    - Change at low point: `2,698,667,390` bytes (**`+2.70 GB`** logical).
+    - Change at finish: `433,902,979` bytes (**`+0.43 GB`**).
+  - Outside watched folders: `22,858,365` bytes (**`+0.02 GB`**).
+- **Screenshots (all native WebView2 `WhatGrew` window, `1218×897` outer / `1200×850` client = `960×680` logical @ `125%` scaling, zero scrollbars, zero personal data):**
+  - `docs/screenshots/idle.png` (`39,640` bytes) — Dark theme Idle screen with `C:`, `300`, `wg-demo-target`.
+  - `docs/screenshots/recording.png` (`45,974` bytes) — Dark theme live recording screen at `0:55` mid-build (~`0.9 GB` and climbing).
+  - `docs/screenshots/result.png` (`82,986` bytes) — Dark theme Result screen with Peak/Returned/Still used cards, shaded scan bands, full `"What grew"` table, and zero scrollbar.
+  - `docs/screenshots/result-light.png` (`84,448` bytes) — Light theme Result screen loaded from `docs/demo/demo-session.json` (captured with `--force-device-scale-factor=1.25 --blink-settings=preferredColorScheme=1` on the capture launch only; OS theme untouched).
+
+### Commands run and actual results (M5 Step 5, `CARGO_NET_OFFLINE=true`)
+
+| Command | Result | Counts / details |
+| --- | --- | --- |
+| `cargo fmt --manifest-path core/Cargo.toml --check` | **Passed** | Exit 0 |
+| `cargo clippy --offline --manifest-path core/Cargo.toml --all-targets -- -D warnings` | **Passed** | Exit 0 |
+| `cargo test --offline --manifest-path core/Cargo.toml` | **Passed** | 62 passed, 0 failed, 0 ignored (28 lib + 4 bin + 25 `recorder_fakes` + 5 `replay_contract` + 0 doc-tests) |
+| `cargo build --offline --manifest-path core/Cargo.toml --bin whatgrew` | **Passed** | Exit 0 |
+| `cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check` | **Passed** | Exit 0 |
+| `cargo clippy --offline --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings` | **Passed** | Exit 0 |
+| `cargo test --offline --manifest-path desktop/src-tauri/Cargo.toml` | **Passed** | 7 passed, 0 failed, 0 ignored |
+| `npm.cmd run build` (in `desktop/`) | **Passed** | `tsc --noEmit` exit 0; Vite `dist/index.html` (0.39 kB), CSS (13.03 kB), JS (751.06 kB / 245.46 kB gzip; ECharts >500 kB warning) |
+| `node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs` | **Passed** | 21 passed, 0 failed, 0 skipped |
+| `node --test qa/acceptance/replay.test.mjs` (`WHATGREW_BIN` set) | **Passed** | 598 passed, 0 failed, 0 skipped |
+| `node tools/check-core.mjs` | **Passed** | Exit 0; 25 observations |
+| `whatgrew.exe replay docs/demo/demo-session.json` | **Passed** | `version=2`, `158` samples, `22` observations, `peak=2427092992`, `net=456761344`, `returned=1970331648` |
+| `npm.cmd run tauri build` (offline, in `desktop/`) | **Passed** | Exit 0; zero identifier warning; `whatgrew-desktop.exe` = `9,646,080` bytes (`9.20 MiB`); `WhatGrew_0.1.0_x64-setup.exe` = `2,256,428` bytes (`2.15 MiB`) |
+
+### Open questions for Kiro
+
+1. **Mid-build transient `unreadable_dirs: 1` (observed in `demo-session.json` scan `#4`):** During active compilation, `fs::read_dir`/`symlink_metadata` encountered a transient entry that vanished or denied access mid-scan, so `Coverage` honestly shows `Incomplete (1 unreadable dir)` even though the first and last scans were complete. Confirm whether keeping that strict behavior is preferred (recommended for honesty) or whether transient `NotFound` errors during a walk should be skipped distinctly from permission-denied errors.
+2. **QA fixture for M3-3(a):** Still pending for the QA owner (`complete: true` with `unreadable_dirs > 0` rejected).
+3. **Why `+2.70 GB` logical folder peak > `2.43 GB` volume drop:** Honest real-world difference (hard links / sparse or compressed files / filesystem metadata / scan timing across the interval). Documented transparently in `README.md`.
+4. **Silent installer rerun after identifier change:** Not rerun in M5 since the Step 5 list requested `npm run tauri build` only; the M4 silent `/S` install/launch/uninstall cycle passed prior to the `dev.whatgrew.desktop` rename (same NSIS config and `currentUser` mode).
+5. **Code signing, CI execution & macOS/Linux recording:** Windows `0.1.0` remains unsigned (SmartScreen warning in `README.md`), `.github/workflows/ci.yml` has not run on GitHub Actions (no remote/push), and macOS/Linux recording remains planned.
 
 ## M4 Progress log
 
