@@ -10,8 +10,81 @@ Scope for M3: `core/`, `tools/`, `desktop/`, `contracts/`, and `docs/session-con
 - [x] Step 1 · Fix `reviews/m3.md` (M3-1, M3-2, M3-3 a–d) and rerun all checks (598 QA)
 - [x] Step 2 · Windows NSIS installer (`tauri.conf.json`, icons, `tauri build`, silent install/launch/uninstall test)
 - [x] Step 3 · Real 90 s demo recording (`%TEMP%\wg-demo-target`), `docs/demo/demo-session.json`, and real screenshots (`idle.png`, `recording.png`, `result.png`, `result-light.png`)
-- [ ] Step 4 · Public repo files (`README.md`, `LICENSE`, `CONTRIBUTING.md`, `.github/workflows/ci.yml`)
-- [ ] Step 5 · Final M4 handoff in `core/HANDOFF.md`
+- [x] Step 4 · Public repo files (`README.md`, `LICENSE`, `CONTRIBUTING.md`, `.github/workflows/ci.yml`)
+- [x] Step 5 · Final M4 handoff in `core/HANDOFF.md`
+
+## M4 Handoff (M3 fixes + Windows release readiness)
+
+Status: **M4 is complete and committed step-by-step in local git with zero remotes/pushes. All Step 1 checks (598/598 QA), the Windows NSIS installer build and silent install/launch/uninstall cycle, the real 90 s demo recording and 4 native screenshots, and the public repo files (including YAML-checked CI workflow) are complete.**
+
+Scope for M4: `core/`, `tools/`, `desktop/`, `contracts/`, `docs/`, root `README.md`, `LICENSE`, `CONTRIBUTING.md`, and `.github/`, plus authorized owner/scope lines in `AGENTS.md` and `.agents/rules/whatgrew-core.md`. Uncommitted `qa/` changes from the independent v2 suite were committed as-is in `a6d2de7` with zero edits. `reviews/`, `preview/`, and `website/` were not edited.
+
+### M3 review fixes (`reviews/m3.md`)
+
+- **M3-1 (`core/src/folder.rs`, `core/src/record.rs`, `core/tests/recorder_fakes.rs`):** Added `abnormal_end` flag for `IdentityChanged`, `DriveLost`, and wall-clock jump/error exits. Calls `FolderScheduler::abort_and_append_incomplete(last_elapsed_ms, scan_status)` which cancels any in-flight scan, drops `req_tx`, starts no end scan, emits `(false, false)` status, and appends one incomplete observation per folder at `last_elapsed_ms` (`complete: false`, `bytes: None`, `unreadable_dirs: 1`). Covered by regression test `abnormal_volume_end_skips_end_scan_and_appends_incomplete_observation` (covers all 3 exit causes; deterministically waits for the start scan and asserts `calls == 1` and last observation `complete == false`).
+- **M3-2 (`contracts/README.md`, `docs/session-contract.md`, `core/src/folder.rs`, `core/HANDOFF.md`):** Updated wording to `"never reads file contents or writes; opens metadata-only handles to get current sizes"` and corrected the `fs::symlink_metadata` comment in `core/src/folder.rs` explaining NTFS metadata-only handles.
+- **M3-3 (a) (`contracts/README.md`, `core/src/json.rs`, `core/src/measure.rs`, `desktop/src/session.mjs`, `desktop/test/session.test.mjs`):** Added and enforced the schema invariant that `complete: true` requires `unreadable_dirs == 0` (rejects otherwise). Added unit tests in `core/src/json.rs`, `core/src/measure.rs`, and `desktop/test/session.test.mjs`.
+- **M3-3 (b) (`contracts/README.md`, `docs/session-contract.md`):** Documented that `files` counts measured local files only (cloud-only / offline placeholders are counted in `cloud_only_files` and excluded from both `files` and `bytes`).
+- **M3-3 (c) (`desktop/src/App.tsx`):** Added UI-only `formatDisplayLabels` so duplicate folder labels render as `"logs"`, `"logs (2)"`, etc. in both the Idle watched-folder list (including Remove button `aria-label`) and the Result `"What grew"` table without modifying stored/saved JSON labels.
+- **M3-3 (d) (`desktop/src-tauri/src/lib.rs`, `desktop/src/App.tsx`):** Added `clear_folders` Tauri command; switching the Drive dropdown clears both frontend and backend watched folders and displays `"Folders were cleared because the drive changed."`.
+
+### Commands run and actual results (M4)
+
+| Command | Result | Counts / details |
+| --- | --- | --- |
+| `cargo fmt --manifest-path core/Cargo.toml --check` | **Passed** | Exit 0 (after formatting 1 wrap in `recorder_fakes.rs`) |
+| `cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings` | **Passed** | Exit 0 |
+| `cargo test --manifest-path core/Cargo.toml` | **Passed** | 62 passed, 0 failed, 0 ignored (28 lib + 4 bin + 25 `recorder_fakes` + 5 `replay_contract` + 0 doc-tests) |
+| `cargo build --manifest-path core/Cargo.toml --bin whatgrew` | **Passed** | Exit 0 |
+| `cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check` | **Passed** | Exit 0 |
+| `cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings` | **Passed** | Exit 0 |
+| `cargo test --manifest-path desktop/src-tauri/Cargo.toml` | **Passed** | 7 passed, 0 failed, 0 ignored |
+| `npm.cmd run build` (in `desktop/`) | **Passed** | `tsc --noEmit` exit 0; Vite built `dist/index.html` (0.39 kB), CSS (12.33 kB), JS (750.89 kB / 245.40 kB gzip; ECharts >500 kB chunk warning) |
+| `node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs` | **Passed** | 21 passed, 0 failed, 0 skipped |
+| `node --test qa/acceptance/replay.test.mjs` (`WHATGREW_BIN` set) | **Passed** | 598 passed, 0 failed, 0 skipped |
+| `node tools/check-core.mjs` | **Passed** | Exit 0; 25 observations |
+| `npx.cmd tauri icon ..\preview\dist\shared\mark.svg` | Failed (expected) | `"Source image must be square; pass --fit cover or --fit contain to convert a non-square source"` |
+| `npx.cmd tauri icon ..\preview\dist\shared\mark.svg --fit contain` | **Passed** | Exit 0; full icon set generated in `desktop/src-tauri/icons/` |
+| `npm.cmd run tauri build` (in `desktop/`) | **Passed** | Exit 0 in 3m 1s; Tauri bundler downloaded NSIS `3.13` and `nsis_tauri_utils` `v0.6.1` into its own cache |
+| Silent NSIS install / launch / close / uninstall test | **Passed** | `INSTALL_EXIT=0`, `INSTALLED_WINDOW_OPENED=True`, `INSTALLED_CLOSED_CLEANLY=True`, `UNINSTALL_EXIT=0`, zero remnants |
+| `whatgrew.exe replay docs/demo/demo-session.json` | **Passed** | Valid v2 replay output (`91` samples, `2` observations) |
+| Python PyYAML parse of `.github/workflows/ci.yml` | **Passed** | `jobs=windows,ubuntu` |
+
+### Windows installer facts
+
+- Config (`desktop/src-tauri/tauri.conf.json`): `productName: "WhatGrew"`, `version: "0.1.0"`, `bundle.active: true`, `bundle.targets: ["nsis"]`, `bundle.windows.nsis.installMode: "currentUser"`.
+- Release executable: `whatgrew-desktop.exe` — `9,645,568` bytes (`9.20 MiB`).
+- NSIS installer: `WhatGrew_0.1.0_x64-setup.exe` — `2,258,624` bytes (`2.15 MiB`).
+- Silent `/S` install created `%LOCALAPPDATA%\WhatGrew` with `whatgrew-desktop.exe` and `uninstall.exe`; neither `Program Files` nor `Program Files (x86)` was touched.
+- Launched installed app, confirmed `WhatGrew` window opened and closed cleanly, ran `uninstall.exe /S`, confirmed `%LOCALAPPDATA%\WhatGrew` removed, `Program Files` clean, and `HKCU\...\Uninstall` entries = `0`.
+- Build is **unsigned**; `README.md` notes that Windows SmartScreen will warn.
+- Tauri bundler emitted one non-fatal warning: bundle identifier `"dev.whatgrew.app"` ends with `.app` (conflicts with macOS bundle extension convention).
+
+### Demo session and screenshots
+
+All files contain real measurements only, with zero personal paths, user names, host names, or volume IDs:
+
+- `docs/demo/demo-session.json` (`5,221` bytes) — real 90 s recording on `C:` watching `wg-demo-target` (`version=2`, `91` samples, `1` folder, `2` observations, no `summary`, `0` privacy matches). Activity ran `cargo build --release --manifest-path core/Cargo.toml --target-dir %TEMP%\wg-demo-target` (7–10 s; finished in `2.57 s`), confirmed `release\build` existed, deleted `release\build` at 45 s, and deleted `%TEMP%\wg-demo-target` after saving. Note honestly: the zero-dep `core` build created a small `release\build`, and later background OS activity caused the final dip and peak (`0.0078 GB` at `1:26`, `wg-demo-target` `+0.0033 GB`, `Outside watched folders` `+0.0045 GB`).
+- `docs/screenshots/idle.png` (`980x940`) — native WebView2 Dark theme Idle screen showing `C:`, `90`, `wg-demo-target`, and the new window icon.
+- `docs/screenshots/recording.png` (`980x780`) — native WebView2 Dark theme live recording screen at `0:28` showing the real `cargo build --release` spike.
+- `docs/screenshots/result.png` (`980x940`) — native WebView2 Dark theme Result screen opened from `docs/demo/demo-session.json` showing cards, chart with shaded scan bands and Peak marker, full `"What grew"` table, and honest captions (captured with `--force-device-scale-factor=1` on the launch only so the full table fits cleanly without a scrollbar on a 125% DPI display).
+- `docs/screenshots/result-light.png` (`980x940`) — native WebView2 Light theme Result screen opened from `docs/demo/demo-session.json` (captured with `--force-device-scale-factor=1 --blink-settings=preferredColorScheme=1` on the launch only; OS theme settings untouched).
+
+### Public repo files
+
+- `README.md` — concise public README in CompressO style with `result.png` at top, honest measurement limits, privacy guarantees, Windows unsigned-installer note, build/CLI/exit-contract docs, and `result-light.png`.
+- `LICENSE` — MIT (`Copyright (c) 2026 WhatGrew contributors`).
+- `CONTRIBUTING.md` — build, all test suites, issue guidance, and contract-derived QA rule.
+- `.github/workflows/ci.yml` — `windows-latest` (core fmt/clippy/test/build, desktop build, `src-tauri` fmt/clippy/test, Node unit tests, QA with built binary, `check-core.mjs`) and `ubuntu-latest` (core fmt/clippy/test/build, replay QA). Syntax checked locally via Python PyYAML; not pushed.
+
+### Open questions for Kiro
+
+1. **QA fixture for M3-3(a):** Add an invalid v2 fixture with `complete: true` and `unreadable_dirs > 0` (`qa/` was untouched here).
+2. **Bundle identifier `.app` suffix:** Confirm whether to keep `dev.whatgrew.app` for Windows `0.1.0` or change it (e.g. `dev.whatgrew.desktop`) before macOS packaging.
+3. **M3-4 finishing timeout:** `per_batch_timeout` remains `60 s × folder_count + 5 s`; revisit with real timings on large multi-folder runs.
+4. **Compact Result layout for 125% DPI laptops:** At `1536x816` logical (`125%` DPI), the full v2 Result screen slightly scrolls at default `960x680`; consider tightening chart/card spacing slightly in a future UI polish pass.
+5. **Code signing & macOS/Linux recording:** Windows installer is unsigned for `0.1.0`; confirm signing and cross-platform recording timeline for future milestones.
+6. **CI execution & root artifact:** `.github/workflows/ci.yml` has not run on GitHub Actions (no remote / no push). Pre-existing `WhatGrew-Preview.zip` at the repo root was left untouched.
 
 ## M3 Progress log
 
@@ -39,7 +112,7 @@ Scope for M3: `core/`, `tools/`, `desktop/`, `contracts/`, and `docs/session-con
 - `core/src/model.rs` — added v2 constants (`SCHEMA_VERSION_V2`, `MAX_FOLDERS`, `MAX_FOLDER_LABEL_CHARS`, `MAX_SCAN_ENTRIES`, `MAX_SCAN_DURATION_MS`, `SCAN_CANCEL_CHECK_INTERVAL`, `LOW_POINT_SCAN_DROP_BYTES`), `FolderObservation`, `FolderInput`, `FolderSummary`, `SessionInputV2`, `SessionSummaryV2`, `SessionResultV2`, `SessionInputDocument`, `SessionDocument`, and `validate_folder_label`.
 - `core/src/measure.rs` — added `compute_session_v2`, `compute_session_document`, `compute_summary_v2` (exact integer midpoint comparison, tie-to-earlier, null propagation, `i128` signed arithmetic), and hand-calculated v2 unit tests.
 - `core/src/json.rs` — added strict RFC 8259 v2 parser (`parse_session_document`, rejecting v1/v2 mixing, invalid labels, complete/bytes mismatch, unknown/duplicate fields), `serialize_session_result_v2`, `serialize_session_document`, and `serialize_session_input_document` (canonical input without `summary`).
-- `core/src/folder.rs` — new portable iterative `FsFolderScanner` (no recursion, no symlink/junction/reparse-point traversal, no file opens/writes, cloud-only exclusion, entry/duration budgets, cancel check every 1,000 entries), `ValidatedFolder` (redacted `Debug`), `validate_watched_folders` / `validate_folders_for_drive`, `FolderScanner` and `ScanStatusObserver` traits, single-worker-thread `FolderScheduler`, real-disk tests (nested tree, entry budget, junction non-traversal, ACL-denied unreadable dir, overlap/prefix/volume/count validation), and cloud-attribute unit test.
+- `core/src/folder.rs` — new portable iterative `FsFolderScanner` (no recursion, no symlink/junction/reparse-point traversal, never reads file contents or writes; opens metadata-only handles to get current sizes, cloud-only exclusion, entry/duration budgets, cancel check every 1,000 entries), `ValidatedFolder` (redacted `Debug`), `validate_watched_folders` / `validate_folders_for_drive`, `FolderScanner` and `ScanStatusObserver` traits, single-worker-thread `FolderScheduler`, real-disk tests (nested tree, entry budget, junction non-traversal, ACL-denied unreadable dir, overlap/prefix/volume/count validation), and cloud-attribute unit test.
 - `core/src/record.rs` — added `record_session_with_folders` (start scan after baseline, low-point scan on >= 64 MiB new minimum when idle, end scan after final sample; Stop/finish wait within budget; cancel aborts immediately; non-blocking `try_recv()` keeps volume sampling unaffected).
 - `core/src/platform/mod.rs`, `core/src/platform/windows.rs`, `core/src/platform/unsupported.rs` — added `GetVolumePathNameW` FFI inside `mod ffi`, `drive_volume_id`, `volume_id_for_path`, and `record_drive_with_folders` (non-Windows returns `None` / unsupported).
 - `core/src/lib.rs` — added `replay_file_any`, `replay_bytes_any`, and re-exported v2/folder APIs (existing v1 APIs preserved).
