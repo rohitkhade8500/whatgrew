@@ -9,7 +9,7 @@ Scope for M3: `core/`, `tools/`, `desktop/`, `contracts/`, and `docs/session-con
 - [x] Step 0 · Commit uncommitted `qa/` suite, update M4 ownership, add M4 progress log
 - [x] Step 1 · Fix `reviews/m3.md` (M3-1, M3-2, M3-3 a–d) and rerun all checks (598 QA)
 - [x] Step 2 · Windows NSIS installer (`tauri.conf.json`, icons, `tauri build`, silent install/launch/uninstall test)
-- [ ] Step 3 · Real 90 s demo recording (`%TEMP%\wg-demo-target`), `docs/demo/demo-session.json`, and real screenshots (`idle.png`, `recording.png`, `result.png`, `result-light.png`)
+- [x] Step 3 · Real 90 s demo recording (`%TEMP%\wg-demo-target`), `docs/demo/demo-session.json`, and real screenshots (`idle.png`, `recording.png`, `result.png`, `result-light.png`)
 - [ ] Step 4 · Public repo files (`README.md`, `LICENSE`, `CONTRIBUTING.md`, `.github/workflows/ci.yml`)
 - [ ] Step 5 · Final M4 handoff in `core/HANDOFF.md`
 
