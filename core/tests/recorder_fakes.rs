@@ -5,9 +5,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use whatgrew::{
-    record_session, record_session_with_observer, record_session_with_stop, CancelToken,
-    Cancellation, Clock, CoreError, RawSample, SampleObserver, SampleReadError, SessionSummary,
-    StopToken, ThreadedVolumeProvider, VolumeError, VolumeId, VolumeProvider, VolumeReading,
+    record_session, record_session_with_folders, record_session_with_observer,
+    record_session_with_stop, validate_watched_folders, CancelToken, Cancellation, Clock,
+    CoreError, FolderScanner, RawSample, SampleObserver, SampleReadError, ScanBudget, ScanOutcome,
+    ScanStatusObserver, SessionDocument, SessionSummary, StopToken, ThreadedVolumeProvider,
+    VolumeError, VolumeId, VolumeProvider, VolumeReading, LOW_POINT_SCAN_DROP_BYTES,
     MAX_ELAPSED_MS,
 };
 
@@ -890,4 +892,349 @@ fn observer_receives_baseline_readings_and_null_markers_in_order() {
     assert_eq!(observer.seen[2].available_bytes, None);
     assert_eq!(observer.seen[3].available_bytes, Some(80));
     assert_eq!(observer.seen[4].available_bytes, Some(90));
+}
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+struct ScriptedScanner {
+    outcomes: Arc<Mutex<VecDeque<ScanOutcome>>>,
+    calls: Arc<Mutex<usize>>,
+}
+
+impl FolderScanner for ScriptedScanner {
+    fn scan_folder(
+        &mut self,
+        _path: &Path,
+        _budget: ScanBudget,
+        cancel: &dyn Cancellation,
+    ) -> Result<ScanOutcome, CoreError> {
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        *self.calls.lock().unwrap() += 1;
+        Ok(self
+            .outcomes
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(ScanOutcome {
+                bytes: Some(0),
+                files: 0,
+                unreadable_dirs: 0,
+                cloud_only_files: 0,
+                complete: true,
+            }))
+    }
+}
+
+struct SyncedScanner {
+    outcomes: Arc<Mutex<VecDeque<ScanOutcome>>>,
+    calls: Arc<Mutex<usize>>,
+    finished_tx: mpsc::Sender<usize>,
+}
+
+impl FolderScanner for SyncedScanner {
+    fn scan_folder(
+        &mut self,
+        _path: &Path,
+        _budget: ScanBudget,
+        cancel: &dyn Cancellation,
+    ) -> Result<ScanOutcome, CoreError> {
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        let n = {
+            let mut count = self.calls.lock().unwrap();
+            *count += 1;
+            *count
+        };
+        let outcome = self
+            .outcomes
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(ScanOutcome {
+                bytes: Some(0),
+                files: 0,
+                unreadable_dirs: 0,
+                cloud_only_files: 0,
+                complete: true,
+            });
+        let _ = self.finished_tx.send(n);
+        Ok(outcome)
+    }
+}
+
+struct SyncedClock {
+    inner: FakeClock,
+    sync_on_wait: VecDeque<(usize, usize)>,
+    finished_rx: mpsc::Receiver<usize>,
+    last_seen: usize,
+}
+
+impl Clock for SyncedClock {
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+
+    fn now_ms(&self) -> Result<u64, CoreError> {
+        self.inner.now_ms()
+    }
+
+    fn wall_ms(&self) -> Result<u64, CoreError> {
+        self.inner.wall_ms()
+    }
+
+    fn wait_until(&mut self, target_ms: u64, cancel: &dyn Cancellation) -> Result<bool, CoreError> {
+        let next_call = self.inner.wait_calls + 1;
+        if let Some(&(call, expect_scan)) = self.sync_on_wait.front() {
+            if call == next_call {
+                self.sync_on_wait.pop_front();
+                while self.last_seen < expect_scan {
+                    self.last_seen = self
+                        .finished_rx
+                        .recv_timeout(Duration::from_secs(2))
+                        .expect("expected scheduled scan to finish");
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        self.inner.wait_until(target_ms, cancel)
+    }
+}
+
+struct BlockingScanner {
+    entered_tx: mpsc::Sender<()>,
+    gate_rx: Mutex<mpsc::Receiver<()>>,
+    outcome: ScanOutcome,
+}
+
+impl FolderScanner for BlockingScanner {
+    fn scan_folder(
+        &mut self,
+        _path: &Path,
+        _budget: ScanBudget,
+        cancel: &dyn Cancellation,
+    ) -> Result<ScanOutcome, CoreError> {
+        let _ = self.entered_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            if let Ok(rx) = self.gate_rx.lock() {
+                if rx.recv_timeout(Duration::from_millis(20)).is_ok() {
+                    return Ok(self.outcome);
+                }
+            }
+        }
+        Ok(self.outcome)
+    }
+}
+
+struct StatusRecorder {
+    states: Vec<(bool, bool)>,
+}
+
+impl ScanStatusObserver for StatusRecorder {
+    fn on_scan_state(&mut self, active: bool, finishing: bool) {
+        self.states.push((active, finishing));
+    }
+}
+
+fn one_temp_validated_folder(tag: &str) -> (std::path::PathBuf, Vec<whatgrew::ValidatedFolder>) {
+    let dir = std::env::temp_dir().join(format!("whatgrew_sched_{}_{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let vol = VolumeId::new(r"\\?\Volume{sched}\").unwrap();
+    let folders =
+        validate_watched_folders(std::slice::from_ref(&dir), &vol, |_| Some(vol.clone())).unwrap();
+    (dir, folders)
+}
+
+#[test]
+fn folder_scheduler_runs_start_low_point_at_64mib_and_end_scans() {
+    let (dir, folders) = one_temp_validated_folder("lowpoint");
+    let mib = 1024u64 * 1024u64;
+    let base = 1_000 * mib;
+    let drop_63 = base - (63 * mib);
+    let drop_64 = base - LOW_POINT_SCAN_DROP_BYTES;
+    let drop_128 = base - (2 * LOW_POINT_SCAN_DROP_BYTES);
+
+    let cancel = CancelToken::new();
+    let stop = StopToken::new();
+    let (finished_tx, finished_rx) = mpsc::channel();
+    let mut clock = SyncedClock {
+        inner: FakeClock::with_wakes(&[1_000, 2_000, 3_000, 4_000]),
+        sync_on_wait: VecDeque::from([(1, 1), (3, 2), (4, 3)]),
+        finished_rx,
+        last_seen: 0,
+    };
+    let mut volume = FakeVolume::ok(
+        r"\\?\Volume{sched}\",
+        base,
+        vec![
+            Ok(drop_63),
+            Ok(drop_64),
+            Ok(drop_128),
+            Ok(base - (10 * mib)),
+        ],
+    );
+    let outcomes = Arc::new(Mutex::new(VecDeque::from([
+        ScanOutcome {
+            bytes: Some(1_000),
+            files: 1,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        },
+        ScanOutcome {
+            bytes: Some(1_000 + LOW_POINT_SCAN_DROP_BYTES),
+            files: 2,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        },
+        ScanOutcome {
+            bytes: Some(1_000 + 2 * LOW_POINT_SCAN_DROP_BYTES),
+            files: 3,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        },
+        ScanOutcome {
+            bytes: Some(1_000 + 10 * mib),
+            files: 2,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        },
+    ])));
+    let calls = Arc::new(Mutex::new(0usize));
+    let scanner = SyncedScanner {
+        outcomes,
+        calls: Arc::clone(&calls),
+        finished_tx,
+    };
+    let mut sample_obs = RecordingObserver { seen: Vec::new() };
+    let mut scan_status = StatusRecorder { states: Vec::new() };
+    let scan_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let scan_ms_reader = Arc::clone(&scan_ms);
+
+    let doc = record_session_with_folders(
+        4,
+        &mut clock,
+        &mut volume,
+        &cancel,
+        &stop,
+        &mut sample_obs,
+        &folders,
+        scanner,
+        ScanBudget::default(),
+        Arc::new(move || scan_ms_reader.fetch_add(10, std::sync::atomic::Ordering::AcqRel)),
+        &mut scan_status,
+    )
+    .unwrap();
+
+    let SessionDocument::V2(v2) = doc else {
+        panic!("expected v2 document");
+    };
+    assert_eq!(v2.version, 2);
+    assert_eq!(v2.folders.len(), 1);
+    assert_eq!(*calls.lock().unwrap(), 4);
+    assert_eq!(v2.folders[0].observations.len(), 4);
+    // Final change matches 10 MiB growth, unexplained is 0.
+    assert_eq!(
+        v2.summary.folders[0].final_change_bytes,
+        Some(i128::from(10 * mib))
+    );
+    assert_eq!(v2.summary.unexplained_final_bytes, Some(0));
+    assert!(scan_status.states.contains(&(true, false)));
+    assert!(scan_status.states.contains(&(true, true)));
+    assert_eq!(*scan_status.states.last().unwrap(), (false, false));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn folder_scheduler_cancel_aborts_in_flight_scan_promptly() {
+    let (dir, folders) = one_temp_validated_folder("cancel");
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (gate_tx, gate_rx) = mpsc::channel();
+    let cancel = CancelToken::new();
+    let thread_cancel = cancel.clone();
+
+    let handle = thread::spawn(move || {
+        let stop = StopToken::new();
+        let mut clock = FakeClock::with_wakes(&[1_000, 2_000]);
+        let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 100, vec![Ok(90), Ok(80)]);
+        let scanner = BlockingScanner {
+            entered_tx,
+            gate_rx: Mutex::new(gate_rx),
+            outcome: ScanOutcome {
+                bytes: Some(10),
+                files: 1,
+                unreadable_dirs: 0,
+                cloud_only_files: 0,
+                complete: true,
+            },
+        };
+        let mut sample_obs = RecordingObserver { seen: Vec::new() };
+        let mut scan_status = StatusRecorder { states: Vec::new() };
+        record_session_with_folders(
+            2,
+            &mut clock,
+            &mut volume,
+            &thread_cancel,
+            &stop,
+            &mut sample_obs,
+            &folders,
+            scanner,
+            ScanBudget::default(),
+            Arc::new(|| 100),
+            &mut scan_status,
+        )
+    });
+
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let t0 = Instant::now();
+    cancel.cancel();
+    let res = handle.join().unwrap();
+    let elapsed = t0.elapsed();
+    let _ = gate_tx.send(());
+
+    assert_eq!(res, Err(CoreError::Cancelled));
+    assert!(elapsed < Duration::from_secs(1), "cancel took {elapsed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn empty_folder_list_returns_v1_session() {
+    let cancel = CancelToken::new();
+    let stop = StopToken::new();
+    let mut clock = FakeClock::with_wakes(&[1_000]);
+    let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 100, vec![Ok(90)]);
+    let mut sample_obs = RecordingObserver { seen: Vec::new() };
+    let mut scan_status = StatusRecorder { states: Vec::new() };
+    let scanner = ScriptedScanner {
+        outcomes: Arc::new(Mutex::new(VecDeque::new())),
+        calls: Arc::new(Mutex::new(0)),
+    };
+
+    let doc = record_session_with_folders(
+        1,
+        &mut clock,
+        &mut volume,
+        &cancel,
+        &stop,
+        &mut sample_obs,
+        &[],
+        scanner,
+        ScanBudget::default(),
+        Arc::new(|| 0),
+        &mut scan_status,
+    )
+    .unwrap();
+    assert!(matches!(doc, SessionDocument::V1(_)));
+    assert!(scan_status.states.is_empty());
 }

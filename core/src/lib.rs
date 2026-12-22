@@ -1,11 +1,12 @@
 #![deny(unsafe_code)]
 
-//! Core library for WhatGrew v1 session replay and read-only volume recording.
+//! Core library for WhatGrew v1/v2 session replay and read-only volume/folder recording.
 //!
-//! The measurement state machine and replay codec are portable across platforms.
-//! Native Windows disk-space collection is isolated under `platform::windows`.
+//! The measurement state machine, replay codec, and iterative folder scanner are portable.
+//! Native Windows disk-space and volume-identity calls are isolated under `platform::windows`.
 
 pub mod error;
+pub mod folder;
 pub mod json;
 pub mod measure;
 pub mod model;
@@ -17,29 +18,41 @@ use std::io::Read;
 use std::path::Path;
 
 pub use crate::error::CoreError;
-pub use crate::json::{parse_session_input, serialize_session_result};
-pub use crate::measure::{build_session_view, compute_session, compute_summary};
+pub use crate::folder::{
+    validate_folders_for_drive, validate_watched_folders, FolderScanner, FsFolderScanner,
+    ScanBudget, ScanOutcome, ScanStatusObserver, ValidatedFolder,
+};
+pub use crate::json::{
+    parse_session_document, parse_session_input, serialize_session_document,
+    serialize_session_input_document, serialize_session_result, serialize_session_result_v2,
+};
+pub use crate::measure::{
+    build_session_view, compute_session, compute_session_document, compute_session_v2,
+    compute_summary, compute_summary_v2,
+};
 pub use crate::model::{
-    parse_record_seconds, ComputedSample, DriveLetter, RawSample, SessionInput, SessionResult,
-    SessionSummary, SessionView, VolumeId, MAX_ELAPSED_MS, MAX_RECORD_SECONDS, MAX_REPLAY_BYTES,
-    MAX_SAMPLES, MIN_RECORD_SECONDS, MIN_SAMPLES, SAMPLE_INTERVAL_MS, SCHEMA_VERSION,
+    parse_record_seconds, validate_folder_label, ComputedSample, DriveLetter, FolderInput,
+    FolderObservation, FolderSummary, RawSample, SessionDocument, SessionInput,
+    SessionInputDocument, SessionInputV2, SessionResult, SessionResultV2, SessionSummary,
+    SessionSummaryV2, SessionView, VolumeId, LOW_POINT_SCAN_DROP_BYTES, MAX_ELAPSED_MS,
+    MAX_FOLDERS, MAX_FOLDER_LABEL_CHARS, MAX_RECORD_SECONDS, MAX_REPLAY_BYTES, MAX_SAMPLES,
+    MAX_SCAN_DURATION_MS, MAX_SCAN_ENTRIES, MIN_RECORD_SECONDS, MIN_SAMPLES, SAMPLE_INTERVAL_MS,
+    SCAN_CANCEL_CHECK_INTERVAL, SCHEMA_VERSION, SCHEMA_VERSION_V2,
 };
 #[cfg(windows)]
 pub use crate::platform::ConsoleCtrlGuard;
 pub use crate::platform::{
-    list_fixed_drives, record_drive, record_drive_with_observer, record_drive_with_stop,
+    drive_volume_id, list_fixed_drives, record_drive, record_drive_with_folders,
+    record_drive_with_observer, record_drive_with_stop, volume_id_for_path,
 };
 pub use crate::record::{
-    record_session, record_session_with_observer, record_session_with_stop, CancelToken,
-    Cancellation, Clock, MonotonicClock, SampleObserver, SampleReadError, StopSignal, StopToken,
-    ThreadedVolumeProvider, VolumeError, VolumeProvider, VolumeReading, DEFAULT_PROBE_TIMEOUT,
+    record_session, record_session_with_folders, record_session_with_observer,
+    record_session_with_stop, CancelToken, Cancellation, Clock, MonotonicClock, SampleObserver,
+    SampleReadError, StopSignal, StopToken, ThreadedVolumeProvider, VolumeError, VolumeProvider,
+    VolumeReading, DEFAULT_PROBE_TIMEOUT,
 };
 
-/// Reads, validates, and replays a v1 session JSON file without querying OS disk stats.
-///
-/// Bounding reads with `take(MAX_REPLAY_BYTES + 1)` prevents oversized inputs from being
-/// loaded into memory even when file metadata changes or the input is non-regular.
-pub fn replay_file(path: &Path) -> Result<SessionResult, CoreError> {
+fn read_bounded_regular_file(path: &Path) -> Result<Vec<u8>, CoreError> {
     let file = File::open(path).map_err(|_| CoreError::InputUnreadable)?;
     let metadata = file.metadata().map_err(|_| CoreError::InputUnreadable)?;
     if !metadata.is_file() {
@@ -57,7 +70,12 @@ pub fn replay_file(path: &Path) -> Result<SessionResult, CoreError> {
     if bytes.len() > MAX_REPLAY_BYTES {
         return Err(CoreError::InputTooLarge);
     }
+    Ok(bytes)
+}
 
+/// Reads, validates, and replays a v1 session JSON file without querying OS disk stats.
+pub fn replay_file(path: &Path) -> Result<SessionResult, CoreError> {
+    let bytes = read_bounded_regular_file(path)?;
     replay_bytes(&bytes)
 }
 
@@ -65,4 +83,16 @@ pub fn replay_file(path: &Path) -> Result<SessionResult, CoreError> {
 pub fn replay_bytes(bytes: &[u8]) -> Result<SessionResult, CoreError> {
     let input = parse_session_input(bytes)?;
     compute_session(input)
+}
+
+/// Reads, validates, and replays either a v1 or v2 session JSON file.
+pub fn replay_file_any(path: &Path) -> Result<SessionDocument, CoreError> {
+    let bytes = read_bounded_regular_file(path)?;
+    replay_bytes_any(&bytes)
+}
+
+/// Validates and replays either a v1 or v2 session JSON byte slice.
+pub fn replay_bytes_any(bytes: &[u8]) -> Result<SessionDocument, CoreError> {
+    let input = parse_session_document(bytes)?;
+    compute_session_document(input)
 }

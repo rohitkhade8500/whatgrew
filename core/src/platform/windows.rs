@@ -1,14 +1,22 @@
 #[allow(unsafe_code)]
 mod ffi {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
 
     use crate::error::CoreError;
-    use crate::model::{DriveLetter, SessionResult, VolumeId};
+    use crate::folder::{
+        validate_watched_folders, FsFolderScanner, ScanBudget, ScanStatusObserver,
+    };
+    use crate::model::{DriveLetter, SessionDocument, SessionResult, VolumeId};
     use crate::platform::volume_logic::{CheckedVolumeProvider, VolumeSyscalls};
     use crate::record::{
-        record_session, record_session_with_observer, record_session_with_stop, Cancellation,
-        MonotonicClock, SampleObserver, StopSignal, ThreadedVolumeProvider, DEFAULT_PROBE_TIMEOUT,
+        record_session, record_session_with_folders, record_session_with_observer,
+        record_session_with_stop, Cancellation, MonotonicClock, SampleObserver, StopSignal,
+        ThreadedVolumeProvider, DEFAULT_PROBE_TIMEOUT,
     };
 
     const DRIVE_FIXED: u32 = 3;
@@ -25,6 +33,11 @@ mod ffi {
     extern "system" {
         fn GetLogicalDrives() -> u32;
         fn GetDriveTypeW(lp_root_path_name: *const u16) -> u32;
+        fn GetVolumePathNameW(
+            lpsz_file_name: *const u16,
+            lpsz_volume_path_name: *mut u16,
+            cch_buffer_length: u32,
+        ) -> i32;
         fn GetVolumeNameForVolumeMountPointW(
             lpsz_volume_mount_point: *const u16,
             lpsz_volume_name: *mut u16,
@@ -183,6 +196,99 @@ mod ffi {
         record_session(duration_secs, &mut clock, &mut provider, cancel)
     }
 
+    fn parse_volume_guid_buf(buf: &[u16]) -> Option<VolumeId> {
+        let nul_pos = buf.iter().position(|&unit| unit == 0)?;
+        if nul_pos == 0 {
+            return None;
+        }
+        let name = String::from_utf16(&buf[..nul_pos]).ok()?;
+        if !name.starts_with(r"\\?\") || !name.ends_with('\\') {
+            return None;
+        }
+        VolumeId::new(name)
+    }
+
+    /// Resolves the stable `VolumeId` for a local fixed drive letter without exposing it.
+    pub fn drive_volume_id(drive: DriveLetter) -> Option<VolumeId> {
+        let mut syscalls = Win32Syscalls::new(drive);
+        if !syscalls.drive_is_fixed() {
+            return None;
+        }
+        syscalls.volume_name().map(|(id, _)| id)
+    }
+
+    /// Resolves the stable `VolumeId` containing `path` via `GetVolumePathNameW` and
+    /// `GetVolumeNameForVolumeMountPointW`.
+    pub fn volume_id_for_path(path: &Path) -> Option<VolumeId> {
+        let mut path_w: Vec<u16> = path.as_os_str().encode_wide().collect();
+        path_w.push(0);
+        let buf_len = path_w.len().max(VOLUME_NAME_BUF_LEN).saturating_add(1);
+        let mut mount_buf = vec![0u16; buf_len];
+        let mount_len_u32 = u32::try_from(mount_buf.len()).ok()?;
+        // SAFETY: `path_w` is NUL-terminated UTF-16 and `mount_buf` is writable for `mount_len_u32`
+        // UTF-16 code units.
+        let ok =
+            unsafe { GetVolumePathNameW(path_w.as_ptr(), mount_buf.as_mut_ptr(), mount_len_u32) };
+        if ok == BOOL_FALSE {
+            return None;
+        }
+        let mut guid_buf = [0u16; VOLUME_NAME_BUF_LEN];
+        let guid_len = u32::try_from(guid_buf.len()).ok()?;
+        // SAFETY: `mount_buf` was populated and NUL-terminated by `GetVolumePathNameW`, and
+        // `guid_buf` is writable for `guid_len` UTF-16 code units.
+        let ok_guid = unsafe {
+            GetVolumeNameForVolumeMountPointW(mount_buf.as_ptr(), guid_buf.as_mut_ptr(), guid_len)
+        };
+        if ok_guid == BOOL_FALSE {
+            return None;
+        }
+        parse_volume_guid_buf(&guid_buf)
+    }
+
+    /// Records caller-available bytes from a local fixed Windows drive with optional watched folders.
+    ///
+    /// Returns v1 when `folder_paths` is empty and v2 when 1..=8 folders are provided.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_drive_with_folders(
+        drive: DriveLetter,
+        duration_secs: u64,
+        folder_paths: &[PathBuf],
+        cancel: &dyn Cancellation,
+        stop: &dyn StopSignal,
+        observer: &mut dyn SampleObserver,
+        scan_status: &mut dyn ScanStatusObserver,
+    ) -> Result<SessionDocument, CoreError> {
+        let validated = if folder_paths.is_empty() {
+            Vec::new()
+        } else {
+            let Some(drive_vol) = drive_volume_id(drive) else {
+                return Err(CoreError::NotFixedDrive);
+            };
+            validate_watched_folders(folder_paths, &drive_vol, volume_id_for_path)?
+        };
+
+        let mut clock = MonotonicClock::new();
+        let inner = CheckedVolumeProvider::new(Win32Syscalls::new(drive));
+        let mut provider = ThreadedVolumeProvider::new(inner, DEFAULT_PROBE_TIMEOUT, cancel);
+        let origin = Instant::now();
+        let scan_clock = Arc::new(move || {
+            u64::try_from(origin.elapsed().as_millis()).unwrap_or(crate::model::MAX_ELAPSED_MS)
+        });
+        record_session_with_folders(
+            duration_secs,
+            &mut clock,
+            &mut provider,
+            cancel,
+            stop,
+            observer,
+            &validated,
+            FsFolderScanner,
+            ScanBudget::default(),
+            scan_clock,
+            scan_status,
+        )
+    }
+
     /// Records caller-available bytes from a local fixed Windows drive with early `Stop` support.
     pub fn record_drive_with_stop(
         drive: DriveLetter,
@@ -292,6 +398,6 @@ mod ffi {
 }
 
 pub use self::ffi::{
-    list_fixed_drives, record_drive, record_drive_with_observer, record_drive_with_stop,
-    ConsoleCtrlGuard,
+    drive_volume_id, list_fixed_drives, record_drive, record_drive_with_folders,
+    record_drive_with_observer, record_drive_with_stop, volume_id_for_path, ConsoleCtrlGuard,
 };

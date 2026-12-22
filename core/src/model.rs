@@ -5,6 +5,27 @@ use crate::error::CoreError;
 /// Session wire format version for M1.
 pub const SCHEMA_VERSION: u64 = 1;
 
+/// Session wire format version for M3 (with watched folder attribution).
+pub const SCHEMA_VERSION_V2: u64 = 2;
+
+/// Maximum number of watched folders in a v2 session.
+pub const MAX_FOLDERS: usize = 8;
+
+/// Maximum Unicode character length of a v2 folder label.
+pub const MAX_FOLDER_LABEL_CHARS: usize = 64;
+
+/// Maximum filesystem entries examined per folder scan.
+pub const MAX_SCAN_ENTRIES: u64 = 2_000_000;
+
+/// Maximum wall/monotonic duration allowed per folder scan in milliseconds.
+pub const MAX_SCAN_DURATION_MS: u64 = 60_000;
+
+/// Entry interval at which folder scans check cancellation and time budget.
+pub const SCAN_CANCEL_CHECK_INTERVAL: u64 = 1_000;
+
+/// Minimum new-low drop below the previous low-point scan trigger (64 MiB).
+pub const LOW_POINT_SCAN_DROP_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Maximum accepted replay input size in bytes (2 MiB).
 pub const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
 
@@ -56,6 +77,93 @@ pub struct SessionResult {
     pub version: u64,
     pub samples: Vec<RawSample>,
     pub summary: SessionSummary,
+}
+
+/// One folder scan interval and its logical-size outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderObservation {
+    pub started_ms: u64,
+    pub finished_ms: u64,
+    pub bytes: Option<u64>,
+    pub files: u64,
+    pub unreadable_dirs: u64,
+    pub cloud_only_files: u64,
+    pub complete: bool,
+}
+
+/// One watched folder's label (base name only, never a path) and scan history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderInput {
+    pub label: String,
+    pub observations: Vec<FolderObservation>,
+}
+
+/// Raw session input matching the v2 wire schema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionInputV2 {
+    pub version: u64,
+    pub samples: Vec<RawSample>,
+    pub folders: Vec<FolderInput>,
+}
+
+/// Computed v2 summary entry for one watched folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderSummary {
+    pub peak_change_bytes: Option<i128>,
+    pub final_change_bytes: Option<i128>,
+}
+
+/// Computed v2 session summary containing v1 fields plus folder attribution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSummaryV2 {
+    pub peak_bytes: u64,
+    pub peak_at_ms: u64,
+    pub net_bytes: Option<i128>,
+    pub returned_bytes: Option<u64>,
+    pub incomplete: bool,
+    pub folders: Vec<FolderSummary>,
+    pub unexplained_final_bytes: Option<i128>,
+}
+
+/// Validated v2 session result ready for JSON serialization or in-process use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionResultV2 {
+    pub version: u64,
+    pub samples: Vec<RawSample>,
+    pub folders: Vec<FolderInput>,
+    pub summary: SessionSummaryV2,
+}
+
+/// Parsed replay input for either schema version 1 or 2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionInputDocument {
+    V1(SessionInput),
+    V2(SessionInputV2),
+}
+
+/// Validated session result for either schema version 1 or 2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionDocument {
+    V1(SessionResult),
+    V2(SessionResultV2),
+}
+
+/// Validates a v2 folder label: 1..=64 Unicode characters, base name only (never a path).
+pub fn validate_folder_label(raw: &str) -> Result<(), CoreError> {
+    let count = raw.chars().count();
+    if count == 0 || count > MAX_FOLDER_LABEL_CHARS {
+        return Err(CoreError::InvalidSchema);
+    }
+    if raw == "." || raw == ".." {
+        return Err(CoreError::InvalidSchema);
+    }
+    if raw
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '\0'))
+    {
+        return Err(CoreError::InvalidSchema);
+    }
+    Ok(())
 }
 
 /// Sample enriched with its signed byte change relative to the baseline.

@@ -2,8 +2,10 @@ use std::fmt::Write as _;
 
 use crate::error::CoreError;
 use crate::model::{
-    RawSample, SessionInput, SessionResult, MAX_ELAPSED_MS, MAX_REPLAY_BYTES, MAX_SAMPLES,
-    MIN_SAMPLES, SCHEMA_VERSION,
+    validate_folder_label, FolderInput, FolderObservation, RawSample, SessionDocument,
+    SessionInput, SessionInputDocument, SessionInputV2, SessionResult, SessionResultV2,
+    MAX_ELAPSED_MS, MAX_FOLDERS, MAX_REPLAY_BYTES, MAX_SAMPLES, MIN_SAMPLES, SCHEMA_VERSION,
+    SCHEMA_VERSION_V2,
 };
 
 /// Maximum length of a canonical decimal `u64` string (`18446744073709551615`).
@@ -11,6 +13,14 @@ const MAX_U64_DIGITS: usize = 20;
 
 /// Strictly parses a v1 replay JSON document without panicking or allocating unbounded memory.
 pub fn parse_session_input(bytes: &[u8]) -> Result<SessionInput, CoreError> {
+    match parse_session_document(bytes)? {
+        SessionInputDocument::V1(v1) => Ok(v1),
+        SessionInputDocument::V2(_) => Err(CoreError::InvalidSchema),
+    }
+}
+
+/// Strictly parses a v1 or v2 replay JSON document without panicking or allocating unbounded memory.
+pub fn parse_session_document(bytes: &[u8]) -> Result<SessionInputDocument, CoreError> {
     if bytes.len() > MAX_REPLAY_BYTES {
         return Err(CoreError::InputTooLarge);
     }
@@ -21,22 +31,35 @@ pub fn parse_session_input(bytes: &[u8]) -> Result<SessionInput, CoreError> {
 
     let mut parser = Parser::new(text);
     parser.skip_ws();
-    let input = parser.parse_root_object()?;
+    let doc = parser.parse_root_object()?;
     parser.skip_ws();
     if !parser.is_eof() {
         return Err(CoreError::InvalidJson);
     }
-    Ok(input)
+    Ok(doc)
 }
 
-/// Serializes a validated v1 session result as one compact JSON object ending in `\n`.
-pub fn serialize_session_result(result: &SessionResult) -> String {
-    let capacity = result.samples.len().saturating_mul(48).saturating_add(160);
-    let mut out = String::with_capacity(capacity);
-    out.push_str("{\"version\":");
-    let _ = write!(out, "{}", result.version);
+fn write_json_escaped(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_samples(out: &mut String, samples: &[RawSample]) {
     out.push_str(",\"samples\":[");
-    for (idx, sample) in result.samples.iter().enumerate() {
+    for (idx, sample) in samples.iter().enumerate() {
         if idx > 0 {
             out.push(',');
         }
@@ -53,19 +76,74 @@ pub fn serialize_session_result(result: &SessionResult) -> String {
         }
         out.push('}');
     }
-    out.push_str("],\"summary\":{\"peak_bytes\":\"");
-    let _ = write!(out, "{}", result.summary.peak_bytes);
-    out.push_str("\",\"peak_at_ms\":");
-    let _ = write!(out, "{}", result.summary.peak_at_ms);
-    out.push_str(",\"net_bytes\":");
-    match result.summary.net_bytes {
-        Some(net) => {
+    out.push(']');
+}
+
+fn write_folders(out: &mut String, folders: &[FolderInput]) {
+    out.push_str(",\"folders\":[");
+    for (fi, folder) in folders.iter().enumerate() {
+        if fi > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        write_json_escaped(out, &folder.label);
+        out.push_str(",\"observations\":[");
+        for (oi, obs) in folder.observations.iter().enumerate() {
+            if oi > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"started_ms\":");
+            let _ = write!(out, "{}", obs.started_ms);
+            out.push_str(",\"finished_ms\":");
+            let _ = write!(out, "{}", obs.finished_ms);
+            out.push_str(",\"bytes\":");
+            match obs.bytes {
+                Some(b) => {
+                    out.push('"');
+                    let _ = write!(out, "{b}");
+                    out.push('"');
+                }
+                None => out.push_str("null"),
+            }
+            out.push_str(",\"files\":");
+            let _ = write!(out, "{}", obs.files);
+            out.push_str(",\"unreadable_dirs\":");
+            let _ = write!(out, "{}", obs.unreadable_dirs);
+            out.push_str(",\"cloud_only_files\":");
+            let _ = write!(out, "{}", obs.cloud_only_files);
+            out.push_str(",\"complete\":");
+            out.push_str(if obs.complete { "true" } else { "false" });
+            out.push('}');
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+}
+
+fn write_opt_i128(out: &mut String, value: Option<i128>) {
+    match value {
+        Some(v) => {
             out.push('"');
-            let _ = write!(out, "{net}");
+            let _ = write!(out, "{v}");
             out.push('"');
         }
         None => out.push_str("null"),
     }
+}
+
+/// Serializes a validated v1 session result as one compact JSON object ending in `\n`.
+pub fn serialize_session_result(result: &SessionResult) -> String {
+    let capacity = result.samples.len().saturating_mul(48).saturating_add(160);
+    let mut out = String::with_capacity(capacity);
+    out.push_str("{\"version\":");
+    let _ = write!(out, "{}", result.version);
+    write_samples(&mut out, &result.samples);
+    out.push_str(",\"summary\":{\"peak_bytes\":\"");
+    let _ = write!(out, "{}", result.summary.peak_bytes);
+    out.push_str("\",\"peak_at_ms\":");
+    let _ = write!(out, "{}", result.summary.peak_at_ms);
+    out.push_str(",\"net_bytes\":");
+    write_opt_i128(&mut out, result.summary.net_bytes);
     out.push_str(",\"returned_bytes\":");
     match result.summary.returned_bytes {
         Some(returned) => {
@@ -82,6 +160,81 @@ pub fn serialize_session_result(result: &SessionResult) -> String {
         "false"
     });
     out.push_str("}}\n");
+    out
+}
+
+/// Serializes a validated v2 session result as one compact JSON object ending in `\n`.
+pub fn serialize_session_result_v2(result: &SessionResultV2) -> String {
+    let mut out =
+        String::with_capacity(result.samples.len().saturating_mul(48).saturating_add(512));
+    out.push_str("{\"version\":");
+    let _ = write!(out, "{}", result.version);
+    write_samples(&mut out, &result.samples);
+    write_folders(&mut out, &result.folders);
+    out.push_str(",\"summary\":{\"peak_bytes\":\"");
+    let _ = write!(out, "{}", result.summary.peak_bytes);
+    out.push_str("\",\"peak_at_ms\":");
+    let _ = write!(out, "{}", result.summary.peak_at_ms);
+    out.push_str(",\"net_bytes\":");
+    write_opt_i128(&mut out, result.summary.net_bytes);
+    out.push_str(",\"returned_bytes\":");
+    match result.summary.returned_bytes {
+        Some(returned) => {
+            out.push('"');
+            let _ = write!(out, "{returned}");
+            out.push('"');
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"incomplete\":");
+    out.push_str(if result.summary.incomplete {
+        "true"
+    } else {
+        "false"
+    });
+    out.push_str(",\"folders\":[");
+    for (idx, fs) in result.summary.folders.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"peak_change_bytes\":");
+        write_opt_i128(&mut out, fs.peak_change_bytes);
+        out.push_str(",\"final_change_bytes\":");
+        write_opt_i128(&mut out, fs.final_change_bytes);
+        out.push('}');
+    }
+    out.push_str("],\"unexplained_final_bytes\":");
+    write_opt_i128(&mut out, result.summary.unexplained_final_bytes);
+    out.push_str("}}\n");
+    out
+}
+
+/// Serializes either a v1 or v2 session result.
+pub fn serialize_session_document(doc: &SessionDocument) -> String {
+    match doc {
+        SessionDocument::V1(v1) => serialize_session_result(v1),
+        SessionDocument::V2(v2) => serialize_session_result_v2(v2),
+    }
+}
+
+/// Serializes either a v1 or v2 session as canonical replay input (omitting `summary`).
+pub fn serialize_session_input_document(doc: &SessionDocument) -> String {
+    let mut out = String::new();
+    match doc {
+        SessionDocument::V1(v1) => {
+            out.push_str("{\"version\":");
+            let _ = write!(out, "{}", v1.version);
+            write_samples(&mut out, &v1.samples);
+            out.push_str("}\n");
+        }
+        SessionDocument::V2(v2) => {
+            out.push_str("{\"version\":");
+            let _ = write!(out, "{}", v2.version);
+            write_samples(&mut out, &v2.samples);
+            write_folders(&mut out, &v2.folders);
+            out.push_str("}\n");
+        }
+    }
     out
 }
 
@@ -154,7 +307,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_root_object(&mut self) -> Result<SessionInput, CoreError> {
+    fn parse_root_object(&mut self) -> Result<SessionInputDocument, CoreError> {
         self.expect_byte(b'{')?;
         self.skip_ws();
         if self.peek() == Some(b'}') {
@@ -163,6 +316,7 @@ impl<'a> Parser<'a> {
 
         let mut version: Option<u64> = None;
         let mut samples: Option<Vec<RawSample>> = None;
+        let mut folders: Option<Vec<FolderInput>> = None;
 
         loop {
             self.skip_ws();
@@ -177,7 +331,7 @@ impl<'a> Parser<'a> {
                         return Err(CoreError::InvalidSchema);
                     }
                     let v = self.parse_u64_json_number(CoreError::InvalidSchema)?;
-                    if v != SCHEMA_VERSION {
+                    if v != SCHEMA_VERSION && v != SCHEMA_VERSION_V2 {
                         return Err(CoreError::InvalidSchema);
                     }
                     version = Some(v);
@@ -187,6 +341,12 @@ impl<'a> Parser<'a> {
                         return Err(CoreError::InvalidSchema);
                     }
                     samples = Some(self.parse_samples_array()?);
+                }
+                "folders" => {
+                    if folders.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    folders = Some(self.parse_folders_array()?);
                 }
                 _ => return Err(CoreError::InvalidSchema),
             }
@@ -201,7 +361,289 @@ impl<'a> Parser<'a> {
 
         let version = version.ok_or(CoreError::InvalidSchema)?;
         let samples = samples.ok_or(CoreError::InvalidSchema)?;
-        Ok(SessionInput { version, samples })
+        match version {
+            SCHEMA_VERSION => {
+                if folders.is_some() {
+                    return Err(CoreError::InvalidSchema);
+                }
+                Ok(SessionInputDocument::V1(SessionInput { version, samples }))
+            }
+            SCHEMA_VERSION_V2 => {
+                let folders = folders.ok_or(CoreError::InvalidSchema)?;
+                Ok(SessionInputDocument::V2(SessionInputV2 {
+                    version,
+                    samples,
+                    folders,
+                }))
+            }
+            _ => Err(CoreError::InvalidSchema),
+        }
+    }
+
+    fn parse_folders_array(&mut self) -> Result<Vec<FolderInput>, CoreError> {
+        if self.peek() != Some(b'[') {
+            return Err(CoreError::InvalidSchema);
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        let mut folders = Vec::new();
+        loop {
+            if folders.len() >= MAX_FOLDERS {
+                return Err(CoreError::InvalidSchema);
+            }
+            self.skip_ws();
+            folders.push(self.parse_folder_object()?);
+            self.skip_ws();
+            match self.next_byte()? {
+                b',' => {
+                    self.skip_ws();
+                    if self.peek() == Some(b']') {
+                        return Err(CoreError::InvalidJson);
+                    }
+                    continue;
+                }
+                b']' => break,
+                _ => return Err(CoreError::InvalidJson),
+            }
+        }
+
+        if folders.is_empty() {
+            return Err(CoreError::InvalidSchema);
+        }
+        Ok(folders)
+    }
+
+    fn parse_folder_object(&mut self) -> Result<FolderInput, CoreError> {
+        if self.peek() != Some(b'{') {
+            return Err(CoreError::InvalidSchema);
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        let mut label: Option<String> = None;
+        let mut observations: Option<Vec<FolderObservation>> = None;
+
+        loop {
+            self.skip_ws();
+            let key = self.parse_string()?;
+            self.skip_ws();
+            self.expect_byte(b':')?;
+            self.skip_ws();
+
+            match key.as_str() {
+                "label" => {
+                    if label.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    if self.peek() != Some(b'"') {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let text = self.parse_string()?;
+                    validate_folder_label(&text)?;
+                    label = Some(text);
+                }
+                "observations" => {
+                    if observations.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    observations = Some(self.parse_observations_array()?);
+                }
+                _ => return Err(CoreError::InvalidSchema),
+            }
+
+            self.skip_ws();
+            match self.next_byte()? {
+                b',' => continue,
+                b'}' => break,
+                _ => return Err(CoreError::InvalidJson),
+            }
+        }
+
+        Ok(FolderInput {
+            label: label.ok_or(CoreError::InvalidSchema)?,
+            observations: observations.ok_or(CoreError::InvalidSchema)?,
+        })
+    }
+
+    fn parse_observations_array(&mut self) -> Result<Vec<FolderObservation>, CoreError> {
+        if self.peek() != Some(b'[') {
+            return Err(CoreError::InvalidSchema);
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        let mut observations = Vec::new();
+        loop {
+            if observations.len() >= MAX_SAMPLES {
+                return Err(CoreError::InvalidSchema);
+            }
+            self.skip_ws();
+            observations.push(self.parse_observation_object()?);
+            self.skip_ws();
+            match self.next_byte()? {
+                b',' => {
+                    self.skip_ws();
+                    if self.peek() == Some(b']') {
+                        return Err(CoreError::InvalidJson);
+                    }
+                    continue;
+                }
+                b']' => break,
+                _ => return Err(CoreError::InvalidJson),
+            }
+        }
+
+        if observations.is_empty() {
+            return Err(CoreError::InvalidSchema);
+        }
+        Ok(observations)
+    }
+
+    fn parse_observation_object(&mut self) -> Result<FolderObservation, CoreError> {
+        if self.peek() != Some(b'{') {
+            return Err(CoreError::InvalidSchema);
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        let mut started_ms: Option<u64> = None;
+        let mut finished_ms: Option<u64> = None;
+        let mut bytes: Option<Option<u64>> = None;
+        let mut files: Option<u64> = None;
+        let mut unreadable_dirs: Option<u64> = None;
+        let mut cloud_only_files: Option<u64> = None;
+        let mut complete: Option<bool> = None;
+
+        loop {
+            self.skip_ws();
+            let key = self.parse_string()?;
+            self.skip_ws();
+            self.expect_byte(b':')?;
+            self.skip_ws();
+
+            match key.as_str() {
+                "started_ms" => {
+                    if started_ms.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let ms = self.parse_u64_json_number(CoreError::InvalidTimestamp)?;
+                    if ms > MAX_ELAPSED_MS {
+                        return Err(CoreError::InvalidTimestamp);
+                    }
+                    started_ms = Some(ms);
+                }
+                "finished_ms" => {
+                    if finished_ms.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let ms = self.parse_u64_json_number(CoreError::InvalidTimestamp)?;
+                    if ms > MAX_ELAPSED_MS {
+                        return Err(CoreError::InvalidTimestamp);
+                    }
+                    finished_ms = Some(ms);
+                }
+                "bytes" => {
+                    if bytes.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    bytes = Some(self.parse_nullable_bytes()?);
+                }
+                "files" => {
+                    if files.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let n = self.parse_u64_json_number(CoreError::InvalidSchema)?;
+                    if n > MAX_ELAPSED_MS {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    files = Some(n);
+                }
+                "unreadable_dirs" => {
+                    if unreadable_dirs.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let n = self.parse_u64_json_number(CoreError::InvalidSchema)?;
+                    if n > MAX_ELAPSED_MS {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    unreadable_dirs = Some(n);
+                }
+                "cloud_only_files" => {
+                    if cloud_only_files.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let n = self.parse_u64_json_number(CoreError::InvalidSchema)?;
+                    if n > MAX_ELAPSED_MS {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    cloud_only_files = Some(n);
+                }
+                "complete" => {
+                    if complete.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    complete = Some(self.parse_bool()?);
+                }
+                _ => return Err(CoreError::InvalidSchema),
+            }
+
+            self.skip_ws();
+            match self.next_byte()? {
+                b',' => continue,
+                b'}' => break,
+                _ => return Err(CoreError::InvalidJson),
+            }
+        }
+
+        let started_ms = started_ms.ok_or(CoreError::InvalidSchema)?;
+        let finished_ms = finished_ms.ok_or(CoreError::InvalidSchema)?;
+        let bytes = bytes.ok_or(CoreError::InvalidSchema)?;
+        let files = files.ok_or(CoreError::InvalidSchema)?;
+        let unreadable_dirs = unreadable_dirs.ok_or(CoreError::InvalidSchema)?;
+        let cloud_only_files = cloud_only_files.ok_or(CoreError::InvalidSchema)?;
+        let complete = complete.ok_or(CoreError::InvalidSchema)?;
+
+        if complete != bytes.is_some() {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        Ok(FolderObservation {
+            started_ms,
+            finished_ms,
+            bytes,
+            files,
+            unreadable_dirs,
+            cloud_only_files,
+            complete,
+        })
+    }
+
+    fn parse_bool(&mut self) -> Result<bool, CoreError> {
+        match self.peek() {
+            Some(b't') => {
+                self.consume_literal(b"true")?;
+                Ok(true)
+            }
+            Some(b'f') => {
+                self.consume_literal(b"false")?;
+                Ok(false)
+            }
+            Some(_) => Err(CoreError::InvalidSchema),
+            None => Err(CoreError::InvalidJson),
+        }
     }
 
     fn parse_samples_array(&mut self) -> Result<Vec<RawSample>, CoreError> {
@@ -582,6 +1024,60 @@ mod tests {
         assert!(too_many.len() < MAX_REPLAY_BYTES);
         assert_eq!(
             parse_session_input(too_many.as_bytes()),
+            Err(CoreError::InvalidSchema)
+        );
+    }
+
+    #[test]
+    fn parses_and_round_trips_v2_and_rejects_v1_v2_mixing() {
+        let v2_raw = r#"{"folders":[{"observations":[{"cloud_only_files":1,"unreadable_dirs":0,"files":3,"bytes":"100","finished_ms":100,"started_ms":0,"complete":true},{"started_ms":900,"finished_ms":1000,"bytes":"140","files":4,"unreadable_dirs":0,"cloud_only_files":1,"complete":true}],"label":"build"}],"samples":[{"elapsed_ms":0,"available_bytes":"1000"},{"elapsed_ms":1000,"available_bytes":"950"}],"version":2}"#;
+        let doc_in = parse_session_document(v2_raw.as_bytes()).unwrap();
+        let computed = crate::measure::compute_session_document(doc_in).unwrap();
+        let out = serialize_session_document(&computed);
+        assert_eq!(
+            out,
+            "{\"version\":2,\"samples\":[{\"elapsed_ms\":0,\"available_bytes\":\"1000\"},{\"elapsed_ms\":1000,\"available_bytes\":\"950\"}],\"folders\":[{\"label\":\"build\",\"observations\":[{\"started_ms\":0,\"finished_ms\":100,\"bytes\":\"100\",\"files\":3,\"unreadable_dirs\":0,\"cloud_only_files\":1,\"complete\":true},{\"started_ms\":900,\"finished_ms\":1000,\"bytes\":\"140\",\"files\":4,\"unreadable_dirs\":0,\"cloud_only_files\":1,\"complete\":true}]}],\"summary\":{\"peak_bytes\":\"50\",\"peak_at_ms\":1000,\"net_bytes\":\"50\",\"returned_bytes\":\"0\",\"incomplete\":false,\"folders\":[{\"peak_change_bytes\":\"40\",\"final_change_bytes\":\"40\"}],\"unexplained_final_bytes\":\"10\"}}\n"
+        );
+
+        let canonical_in = serialize_session_input_document(&computed);
+        assert!(!canonical_in.contains("summary"));
+        let reparsed = parse_session_document(canonical_in.as_bytes()).unwrap();
+        assert_eq!(
+            crate::measure::compute_session_document(reparsed).unwrap(),
+            computed
+        );
+
+        // v1 parser rejects v2.
+        assert_eq!(
+            parse_session_input(v2_raw.as_bytes()),
+            Err(CoreError::InvalidSchema)
+        );
+        // v1 rejects folders field.
+        let v1_with_folders = br#"{"version":1,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[]}"#;
+        assert_eq!(
+            parse_session_document(v1_with_folders),
+            Err(CoreError::InvalidSchema)
+        );
+        // v2 requires folders field.
+        let v2_no_folders = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}]}"#;
+        assert_eq!(
+            parse_session_document(v2_no_folders),
+            Err(CoreError::InvalidSchema)
+        );
+        // v2 rejects empty folders and complete/bytes mismatch.
+        let v2_empty_folders = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[]}"#;
+        assert_eq!(
+            parse_session_document(v2_empty_folders),
+            Err(CoreError::InvalidSchema)
+        );
+        let v2_bad_complete = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":false}]}]}"#;
+        assert_eq!(
+            parse_session_document(v2_bad_complete),
+            Err(CoreError::InvalidSchema)
+        );
+        let v2_bad_obs_extra = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":true,"extra":1}]}]}"#;
+        assert_eq!(
+            parse_session_document(v2_bad_obs_extra),
             Err(CoreError::InvalidSchema)
         );
     }

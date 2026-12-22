@@ -1,5 +1,8 @@
+use std::path::{Path, PathBuf};
+
 use crate::error::CoreError;
-use crate::model::{DriveLetter, SessionResult, VolumeId};
+use crate::folder::ScanStatusObserver;
+use crate::model::{DriveLetter, SessionDocument, SessionResult, VolumeId};
 use crate::record::{
     record_session, record_session_with_observer, record_session_with_stop, Cancellation,
     MonotonicClock, SampleObserver, SampleReadError, StopSignal, VolumeError, VolumeProvider,
@@ -21,6 +24,16 @@ impl VolumeProvider for UnsupportedVolumeProvider {
 /// Returns an empty list on non-Windows platforms.
 pub fn list_fixed_drives() -> Vec<DriveLetter> {
     Vec::new()
+}
+
+/// Returns `None` on non-Windows platforms.
+pub fn drive_volume_id(_drive: DriveLetter) -> Option<VolumeId> {
+    None
+}
+
+/// Returns `None` on non-Windows platforms.
+pub fn volume_id_for_path(_path: &Path) -> Option<VolumeId> {
+    None
 }
 
 /// Validates recording inputs and reports that live recording is unavailable on this OS.
@@ -64,4 +77,28 @@ pub fn record_drive_with_observer(
         stop,
         observer,
     )
+}
+
+/// Validates recording inputs with optional watched folders; reports unsupported platform.
+#[allow(clippy::too_many_arguments)]
+pub fn record_drive_with_folders(
+    _drive: DriveLetter,
+    duration_secs: u64,
+    _folder_paths: &[PathBuf],
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+    _scan_status: &mut dyn ScanStatusObserver,
+) -> Result<SessionDocument, CoreError> {
+    let mut clock = MonotonicClock::new();
+    let mut provider = UnsupportedVolumeProvider;
+    let v1 = record_session_with_observer(
+        duration_secs,
+        &mut clock,
+        &mut provider,
+        cancel,
+        stop,
+        observer,
+    )?;
+    Ok(SessionDocument::V1(v1))
 }

@@ -1,7 +1,9 @@
 use crate::error::CoreError;
 use crate::model::{
-    ComputedSample, RawSample, SessionInput, SessionResult, SessionSummary, SessionView,
-    MAX_ELAPSED_MS, MAX_SAMPLES, MIN_SAMPLES, SCHEMA_VERSION,
+    validate_folder_label, ComputedSample, FolderInput, FolderSummary, RawSample, SessionDocument,
+    SessionInput, SessionInputDocument, SessionInputV2, SessionResult, SessionResultV2,
+    SessionSummary, SessionSummaryV2, SessionView, MAX_ELAPSED_MS, MAX_FOLDERS, MAX_SAMPLES,
+    MIN_SAMPLES, SCHEMA_VERSION, SCHEMA_VERSION_V2,
 };
 
 /// Validates a raw v1 session input and computes its exact summary.
@@ -14,6 +16,128 @@ pub fn compute_session(input: SessionInput) -> Result<SessionResult, CoreError> 
         version: SCHEMA_VERSION,
         samples: input.samples,
         summary,
+    })
+}
+
+/// Validates a raw v2 session input and computes its exact summary including folder attribution.
+pub fn compute_session_v2(input: SessionInputV2) -> Result<SessionResultV2, CoreError> {
+    if input.version != SCHEMA_VERSION_V2 {
+        return Err(CoreError::InvalidSchema);
+    }
+    let summary = compute_summary_v2(&input.samples, &input.folders)?;
+    Ok(SessionResultV2 {
+        version: SCHEMA_VERSION_V2,
+        samples: input.samples,
+        folders: input.folders,
+        summary,
+    })
+}
+
+/// Validates and computes a v1 or v2 session document.
+pub fn compute_session_document(input: SessionInputDocument) -> Result<SessionDocument, CoreError> {
+    match input {
+        SessionInputDocument::V1(v1) => Ok(SessionDocument::V1(compute_session(v1)?)),
+        SessionInputDocument::V2(v2) => Ok(SessionDocument::V2(compute_session_v2(v2)?)),
+    }
+}
+
+/// Computes the exact v2 summary over validated volume samples and watched folder observations.
+pub fn compute_summary_v2(
+    samples: &[RawSample],
+    folders: &[FolderInput],
+) -> Result<SessionSummaryV2, CoreError> {
+    let base = compute_summary(samples)?;
+    if folders.is_empty() || folders.len() > MAX_FOLDERS {
+        return Err(CoreError::InvalidSchema);
+    }
+
+    let peak_twice = i128::from(base.peak_at_ms) * 2;
+    let mut folder_summaries = Vec::with_capacity(folders.len());
+    let mut all_final_known = true;
+    let mut final_sum: i128 = 0;
+
+    for folder in folders {
+        validate_folder_label(&folder.label)?;
+        if folder.observations.is_empty() || folder.observations.len() > MAX_SAMPLES {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        let mut prev_finished: Option<u64> = None;
+        let mut best_dist: Option<i128> = None;
+        let mut best_peak_bytes: Option<u64> = None;
+
+        for obs in &folder.observations {
+            if obs.started_ms > MAX_ELAPSED_MS
+                || obs.finished_ms > MAX_ELAPSED_MS
+                || obs.started_ms > obs.finished_ms
+            {
+                return Err(CoreError::InvalidTimestamp);
+            }
+            if obs.files > MAX_ELAPSED_MS
+                || obs.unreadable_dirs > MAX_ELAPSED_MS
+                || obs.cloud_only_files > MAX_ELAPSED_MS
+            {
+                return Err(CoreError::InvalidSchema);
+            }
+            if let Some(prev) = prev_finished {
+                if obs.started_ms < prev {
+                    return Err(CoreError::InvalidTimestamp);
+                }
+            }
+            prev_finished = Some(obs.finished_ms);
+
+            if obs.complete != obs.bytes.is_some() {
+                return Err(CoreError::InvalidSchema);
+            }
+
+            if let Some(bytes) = obs.bytes {
+                // Exact midpoint distance without rounding: |(started + finished) - 2 * peak_at|.
+                let mid_twice = i128::from(obs.started_ms) + i128::from(obs.finished_ms);
+                let dist = (mid_twice - peak_twice).abs();
+                if best_dist.map_or(true, |curr| dist < curr) {
+                    best_dist = Some(dist);
+                    best_peak_bytes = Some(bytes);
+                }
+            }
+        }
+
+        let first_bytes = folder.observations[0].bytes;
+        let last_bytes = folder.observations[folder.observations.len() - 1].bytes;
+        let peak_change_bytes = match (first_bytes, best_peak_bytes) {
+            (Some(first), Some(best)) => Some(i128::from(best) - i128::from(first)),
+            _ => None,
+        };
+        let final_change_bytes = match (first_bytes, last_bytes) {
+            (Some(first), Some(last)) => {
+                let change = i128::from(last) - i128::from(first);
+                final_sum += change;
+                Some(change)
+            }
+            _ => {
+                all_final_known = false;
+                None
+            }
+        };
+
+        folder_summaries.push(FolderSummary {
+            peak_change_bytes,
+            final_change_bytes,
+        });
+    }
+
+    let unexplained_final_bytes = match (base.net_bytes, all_final_known) {
+        (Some(net), true) => Some(net - final_sum),
+        _ => None,
+    };
+
+    Ok(SessionSummaryV2 {
+        peak_bytes: base.peak_bytes,
+        peak_at_ms: base.peak_at_ms,
+        net_bytes: base.net_bytes,
+        returned_bytes: base.returned_bytes,
+        incomplete: base.incomplete,
+        folders: folder_summaries,
+        unexplained_final_bytes,
     })
 }
 
@@ -287,5 +411,189 @@ mod tests {
         assert_eq!(view.samples[0].change_bytes, Some(0));
         assert_eq!(view.samples[1].change_bytes, None);
         assert_eq!(view.samples[2].change_bytes, Some(-25));
+    }
+
+    fn obs(start: u64, finish: u64, bytes: Option<u64>) -> crate::model::FolderObservation {
+        crate::model::FolderObservation {
+            started_ms: start,
+            finished_ms: finish,
+            bytes,
+            files: u64::from(bytes.is_some()),
+            unreadable_dirs: u64::from(bytes.is_none()),
+            cloud_only_files: 0,
+            complete: bytes.is_some(),
+        }
+    }
+
+    #[test]
+    fn v2_summary_computes_growth_ties_and_unexplained_exact() {
+        // Volume: 100 -> 60 (peak 40 at 5000 ms) -> 85 (net = +15, returned = 25).
+        let vol = samples(&[(0, Some(100)), (5_000, Some(60)), (10_000, Some(85))]);
+        let folders = vec![
+            FolderInput {
+                label: "build".to_string(),
+                // Midpoints: 250, 4500 (dist 500), 5500 (dist 500, tie -> 4500 wins), 9750.
+                observations: vec![
+                    obs(0, 500, Some(1_000)),
+                    obs(4_000, 5_000, Some(1_030)),
+                    obs(5_000, 6_000, Some(1_040)),
+                    obs(9_500, 10_000, Some(1_020)),
+                ],
+            },
+            FolderInput {
+                label: "cache".to_string(),
+                // Shrinks by 10 at finish (negative final_change).
+                observations: vec![obs(0, 200, Some(500)), obs(9_800, 10_000, Some(490))],
+            },
+        ];
+
+        let summary = compute_summary_v2(&vol, &folders).unwrap();
+        assert_eq!(summary.peak_bytes, 40);
+        assert_eq!(summary.peak_at_ms, 5_000);
+        assert_eq!(summary.net_bytes, Some(15));
+        assert_eq!(summary.returned_bytes, Some(25));
+        assert!(!summary.incomplete);
+        assert_eq!(
+            summary.folders,
+            vec![
+                FolderSummary {
+                    peak_change_bytes: Some(30),
+                    final_change_bytes: Some(20),
+                },
+                FolderSummary {
+                    // Midpoints 100 and 9900 tie around peak_at_ms 5000 -> earlier (0) wins.
+                    peak_change_bytes: Some(0),
+                    final_change_bytes: Some(-10),
+                },
+            ]
+        );
+        // unexplained = net(15) - (20 + (-10)) = 5.
+        assert_eq!(summary.unexplained_final_bytes, Some(5));
+    }
+
+    #[test]
+    fn v2_summary_midpoint_tie_uses_odd_sum_exact_half_ms() {
+        // peak_at_ms = 1. obs A [0,1] midpoint 0.5 (dist 0.5), obs B [1,2] midpoint 1.5 (dist 0.5).
+        // Exact tie -> earlier obs A wins.
+        let vol = samples(&[(0, Some(100)), (1, Some(90)), (2, Some(95))]);
+        let folders = vec![FolderInput {
+            label: "tmp".to_string(),
+            observations: vec![obs(0, 1, Some(10)), obs(1, 2, Some(99))],
+        }];
+        let summary = compute_summary_v2(&vol, &folders).unwrap();
+        assert_eq!(summary.folders[0].peak_change_bytes, Some(0));
+        assert_eq!(summary.folders[0].final_change_bytes, Some(89));
+        assert_eq!(summary.unexplained_final_bytes, Some(5 - 89));
+    }
+
+    #[test]
+    fn v2_summary_propagates_nulls_for_incomplete_observations_and_net() {
+        let vol = samples(&[(0, Some(100)), (1_000, Some(80)), (2_000, Some(90))]);
+
+        // First observation incomplete -> peak, final, and unexplained all null.
+        let first_null = vec![FolderInput {
+            label: "a".to_string(),
+            observations: vec![obs(0, 100, None), obs(1_000, 1_100, Some(50))],
+        }];
+        let s1 = compute_summary_v2(&vol, &first_null).unwrap();
+        assert_eq!(s1.folders[0].peak_change_bytes, None);
+        assert_eq!(s1.folders[0].final_change_bytes, None);
+        assert_eq!(s1.unexplained_final_bytes, None);
+
+        // Last observation incomplete -> peak uses closest complete obs, final/unexplained null.
+        let last_null = vec![FolderInput {
+            label: "b".to_string(),
+            observations: vec![
+                obs(0, 100, Some(10)),
+                obs(900, 1_100, Some(28)),
+                obs(1_900, 2_000, None),
+            ],
+        }];
+        let s2 = compute_summary_v2(&vol, &last_null).unwrap();
+        assert_eq!(s2.folders[0].peak_change_bytes, Some(18));
+        assert_eq!(s2.folders[0].final_change_bytes, None);
+        assert_eq!(s2.unexplained_final_bytes, None);
+
+        // Missing volume final sample -> folder changes still computed, unexplained null.
+        let vol_missing_end = samples(&[(0, Some(100)), (1_000, Some(80)), (2_000, None)]);
+        let complete_folder = vec![FolderInput {
+            label: "c".to_string(),
+            // Midpoints: 50 (dist 950) vs 1900 (dist 900 -> closer).
+            observations: vec![obs(0, 100, Some(10)), obs(1_800, 2_000, Some(25))],
+        }];
+        let s3 = compute_summary_v2(&vol_missing_end, &complete_folder).unwrap();
+        assert_eq!(s3.folders[0].peak_change_bytes, Some(15));
+        assert_eq!(s3.folders[0].final_change_bytes, Some(15));
+        assert_eq!(s3.unexplained_final_bytes, None);
+    }
+
+    #[test]
+    fn v2_summary_rejects_overlap_mismatch_bad_labels_and_limits() {
+        let vol = samples(&[(0, Some(100)), (1_000, Some(90))]);
+
+        let overlap = vec![FolderInput {
+            label: "a".to_string(),
+            observations: vec![obs(0, 500, Some(1)), obs(499, 900, Some(2))],
+        }];
+        assert_eq!(
+            compute_summary_v2(&vol, &overlap),
+            Err(CoreError::InvalidTimestamp)
+        );
+
+        let reversed = vec![FolderInput {
+            label: "a".to_string(),
+            observations: vec![obs(500, 400, Some(1))],
+        }];
+        assert_eq!(
+            compute_summary_v2(&vol, &reversed),
+            Err(CoreError::InvalidTimestamp)
+        );
+
+        let mut mismatch_obs = obs(0, 100, Some(1));
+        mismatch_obs.complete = false;
+        let mismatch = vec![FolderInput {
+            label: "a".to_string(),
+            observations: vec![mismatch_obs],
+        }];
+        assert_eq!(
+            compute_summary_v2(&vol, &mismatch),
+            Err(CoreError::InvalidSchema)
+        );
+
+        for bad_label in ["", ".", "..", "a/b", r"a\b", "C:", "bad\nname"] {
+            let bad = vec![FolderInput {
+                label: bad_label.to_string(),
+                observations: vec![obs(0, 100, Some(1))],
+            }];
+            assert_eq!(
+                compute_summary_v2(&vol, &bad),
+                Err(CoreError::InvalidSchema),
+                "expected reject for {bad_label:?}"
+            );
+        }
+
+        let too_long = "x".repeat(65);
+        assert_eq!(
+            compute_summary_v2(
+                &vol,
+                &[FolderInput {
+                    label: too_long,
+                    observations: vec![obs(0, 100, Some(1))],
+                }]
+            ),
+            Err(CoreError::InvalidSchema)
+        );
+
+        assert_eq!(compute_summary_v2(&vol, &[]), Err(CoreError::InvalidSchema));
+        let nine: Vec<FolderInput> = (0..9)
+            .map(|i| FolderInput {
+                label: format!("f{i}"),
+                observations: vec![obs(0, 10, Some(1))],
+            })
+            .collect();
+        assert_eq!(
+            compute_summary_v2(&vol, &nine),
+            Err(CoreError::InvalidSchema)
+        );
     }
 }

@@ -4,10 +4,14 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::CoreError;
-use crate::measure::compute_session;
+use crate::folder::{
+    FolderScanner, FolderScheduler, ScanBudget, ScanStatusObserver, ValidatedFolder,
+};
+use crate::measure::{compute_session, compute_session_v2};
 use crate::model::{
-    RawSample, SessionInput, SessionResult, VolumeId, MAX_ELAPSED_MS, MAX_RECORD_SECONDS,
-    MAX_SAMPLES, MIN_RECORD_SECONDS, MIN_SAMPLES, SAMPLE_INTERVAL_MS, SCHEMA_VERSION,
+    FolderInput, RawSample, SessionDocument, SessionInput, SessionInputV2, SessionResult, VolumeId,
+    LOW_POINT_SCAN_DROP_BYTES, MAX_ELAPSED_MS, MAX_RECORD_SECONDS, MAX_SAMPLES, MIN_RECORD_SECONDS,
+    MIN_SAMPLES, SAMPLE_INTERVAL_MS, SCHEMA_VERSION, SCHEMA_VERSION_V2,
 };
 
 /// Maximum sleep slice while waiting for a sampling deadline so cancellation stays responsive.
@@ -459,6 +463,66 @@ pub fn record_session_with_observer(
     stop: &dyn StopSignal,
     observer: &mut dyn SampleObserver,
 ) -> Result<SessionResult, CoreError> {
+    let mut no_status = NoStatusObserver;
+    let doc = record_session_with_folders(
+        duration_secs,
+        clock,
+        provider,
+        cancel,
+        stop,
+        observer,
+        &[],
+        NoopScanner,
+        ScanBudget::default(),
+        Arc::new(|| 0),
+        &mut no_status,
+    )?;
+    match doc {
+        SessionDocument::V1(v1) => Ok(v1),
+        SessionDocument::V2(_) => Err(CoreError::InvalidSchema),
+    }
+}
+
+struct NoStatusObserver;
+
+impl ScanStatusObserver for NoStatusObserver {
+    fn on_scan_state(&mut self, _active: bool, _finishing: bool) {}
+}
+
+struct NoopScanner;
+
+impl FolderScanner for NoopScanner {
+    fn scan_folder(
+        &mut self,
+        _path: &std::path::Path,
+        _budget: ScanBudget,
+        _cancel: &dyn Cancellation,
+    ) -> Result<crate::folder::ScanOutcome, CoreError> {
+        Ok(crate::folder::ScanOutcome::incomplete(0, 0, 0))
+    }
+}
+
+/// Runs a bounded recording with optional watched folders on a separate scanner worker thread.
+///
+/// - With `folders` empty, returns `SessionDocument::V1` (exact M1/M2 format).
+/// - With 1..=8 `folders`, schedules a start scan after the baseline, a low-point scan
+///   whenever available bytes reach a new minimum at least 64 MiB below the previous
+///   low-point trigger and no scan is in flight, and an end scan after the final volume sample.
+/// - Stop and normal finish wait for the end scan within its budget; Cancel aborts immediately.
+#[allow(clippy::too_many_arguments)]
+pub fn record_session_with_folders<S: FolderScanner>(
+    duration_secs: u64,
+    clock: &mut dyn Clock,
+    provider: &mut dyn VolumeProvider,
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+    folders: &[ValidatedFolder],
+    scanner: S,
+    scan_budget: ScanBudget,
+    scan_clock_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+    scan_status: &mut dyn ScanStatusObserver,
+) -> Result<SessionDocument, CoreError> {
     if !(MIN_RECORD_SECONDS..=MAX_RECORD_SECONDS).contains(&duration_secs) {
         return Err(CoreError::InvalidDuration);
     }
@@ -497,18 +561,39 @@ pub fn record_session_with_observer(
     let mut last_elapsed_ms = 0u64;
     let mut next_deadline_ms = SAMPLE_INTERVAL_MS.min(end_ms);
     let wait_signal = StopOrCancel { cancel, stop };
+    let mut min_bytes = baseline.available_bytes;
+    let mut last_low_trigger_bytes = baseline.available_bytes;
+
+    let mut scheduler = if folders.is_empty() {
+        None
+    } else {
+        let paths = folders.iter().map(|f| f.path().to_path_buf()).collect();
+        let mut sched = FolderScheduler::spawn(paths, scanner, scan_budget, scan_clock_ms);
+        sched.trigger(scan_status);
+        Some(sched)
+    };
 
     loop {
+        if let Some(sched) = scheduler.as_mut() {
+            sched.poll_completed(scan_status);
+        }
+
         let mut early_stop = stop.is_stop_requested();
         if !early_stop {
             let interrupted = clock.wait_until(next_deadline_ms, &wait_signal)?;
             if cancel.is_cancelled() {
+                if let Some(sched) = scheduler.as_mut() {
+                    sched.cancel_now();
+                }
                 return Err(CoreError::Cancelled);
             }
             if interrupted || stop.is_stop_requested() {
                 early_stop = true;
             }
         } else if cancel.is_cancelled() {
+            if let Some(sched) = scheduler.as_mut() {
+                sched.cancel_now();
+            }
             return Err(CoreError::Cancelled);
         }
 
@@ -522,10 +607,16 @@ pub fn record_session_with_observer(
                     return Err(CoreError::ClockError);
                 }
                 if clock.wait_until(next_ms, cancel)? {
+                    if let Some(sched) = scheduler.as_mut() {
+                        sched.cancel_now();
+                    }
                     return Err(CoreError::Cancelled);
                 }
             }
             if cancel.is_cancelled() {
+                if let Some(sched) = scheduler.as_mut() {
+                    sched.cancel_now();
+                }
                 return Err(CoreError::Cancelled);
             }
         }
@@ -548,6 +639,7 @@ pub fn record_session_with_observer(
                     },
                     observer,
                 )?;
+                last_elapsed_ms = wake_ms;
                 break;
             }
         }
@@ -570,10 +662,16 @@ pub fn record_session_with_observer(
         }
 
         if cancel.is_cancelled() {
+            if let Some(sched) = scheduler.as_mut() {
+                sched.cancel_now();
+            }
             return Err(CoreError::Cancelled);
         }
         let read_outcome = provider.read_sample(&baseline.volume_id);
         if cancel.is_cancelled() {
+            if let Some(sched) = scheduler.as_mut() {
+                sched.cancel_now();
+            }
             return Err(CoreError::Cancelled);
         }
 
@@ -600,6 +698,7 @@ pub fn record_session_with_observer(
                         },
                         observer,
                     )?;
+                    last_elapsed_ms = sample_ms;
                     break;
                 }
             }
@@ -642,6 +741,19 @@ pub fn record_session_with_observer(
                     observer,
                 )?;
                 last_elapsed_ms = sample_ms;
+                if available_bytes < min_bytes {
+                    min_bytes = available_bytes;
+                }
+                if let Some(sched) = scheduler.as_mut() {
+                    sched.poll_completed(scan_status);
+                    if !sched.is_in_flight()
+                        && last_low_trigger_bytes.saturating_sub(min_bytes)
+                            >= LOW_POINT_SCAN_DROP_BYTES
+                    {
+                        last_low_trigger_bytes = min_bytes;
+                        sched.trigger(scan_status);
+                    }
+                }
             }
             Err(SampleReadError::TransientFailure) => {
                 push_sample(
@@ -663,6 +775,7 @@ pub fn record_session_with_observer(
                     },
                     observer,
                 )?;
+                last_elapsed_ms = sample_ms;
                 break;
             }
         }
@@ -680,8 +793,30 @@ pub fn record_session_with_observer(
         next_deadline_ms = next_slot_ms.min(end_ms);
     }
 
-    compute_session(SessionInput {
-        version: SCHEMA_VERSION,
-        samples,
-    })
+    match scheduler {
+        None => {
+            let v1 = compute_session(SessionInput {
+                version: SCHEMA_VERSION,
+                samples,
+            })?;
+            Ok(SessionDocument::V1(v1))
+        }
+        Some(sched) => {
+            let all_obs = sched.finish(cancel, last_elapsed_ms, scan_status)?;
+            let folder_inputs = folders
+                .iter()
+                .zip(all_obs)
+                .map(|(f, observations)| FolderInput {
+                    label: f.label.clone(),
+                    observations,
+                })
+                .collect();
+            let v2 = compute_session_v2(SessionInputV2 {
+                version: SCHEMA_VERSION_V2,
+                samples,
+                folders: folder_inputs,
+            })?;
+            Ok(SessionDocument::V2(v2))
+        }
+    }
 }

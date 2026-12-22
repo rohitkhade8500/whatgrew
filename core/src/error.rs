@@ -24,6 +24,10 @@ pub enum CoreError {
     ClockError,
     SampleLimitExceeded,
     OutputError,
+    FolderNotOnDrive,
+    FoldersOverlap,
+    FolderUnreadable,
+    TooManyFolders,
 }
 
 impl CoreError {
@@ -36,7 +40,7 @@ impl CoreError {
             Self::InputTooLarge => "Replay input exceeds the 2 MiB limit",
             Self::InputUnreadable => "Replay input could not be read",
             Self::InvalidJson => "Replay input is not valid UTF-8 JSON",
-            Self::InvalidSchema => "Session input does not match schema version 1",
+            Self::InvalidSchema => "Session input does not match schema version 1 or 2",
             Self::InvalidTimestamp => "Sample timestamp is invalid or out of order",
             Self::InvalidBytes => "Sample byte count is invalid or out of u64 range",
             Self::MissingBaseline => "Baseline sample available bytes must not be null",
@@ -47,6 +51,10 @@ impl CoreError {
             Self::ClockError => "Monotonic clock exceeded session bounds",
             Self::SampleLimitExceeded => "Recording exceeded maximum sample count",
             Self::OutputError => "Failed to write output",
+            Self::FolderNotOnDrive => "Folder is not on the recorded drive",
+            Self::FoldersOverlap => "Watched folders overlap",
+            Self::FolderUnreadable => "Folder could not be read",
+            Self::TooManyFolders => "Too many folders",
         }
     }
 }
