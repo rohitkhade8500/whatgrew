@@ -5,13 +5,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::CoreError;
 use crate::folder::{
-    FolderScanner, FolderScheduler, ScanBudget, ScanStatusObserver, ValidatedFolder,
+    BatchFolderScanner, FolderScanner, FolderScheduler, ScanBudget, ScanStatusObserver,
+    ValidatedFolder,
 };
-use crate::measure::{compute_session, compute_session_v2};
+use crate::measure::{compute_session, compute_session_v2, compute_session_v3};
 use crate::model::{
-    FolderInput, RawSample, SessionDocument, SessionInput, SessionInputV2, SessionResult, VolumeId,
-    LOW_POINT_SCAN_DROP_BYTES, MAX_ELAPSED_MS, MAX_RECORD_SECONDS, MAX_SAMPLES, MIN_RECORD_SECONDS,
-    MIN_SAMPLES, SAMPLE_INTERVAL_MS, SCHEMA_VERSION, SCHEMA_VERSION_V2,
+    FolderInput, RawSample, SessionDocument, SessionInput, SessionInputV2, SessionInputV3,
+    SessionResult, VolumeId, FOLDER_METRIC_ALLOCATED_UNIQUE, LOW_POINT_SCAN_DROP_BYTES,
+    MAX_ELAPSED_MS, MAX_RECORD_SECONDS, MAX_SAMPLES, MIN_RECORD_SECONDS, MIN_SAMPLES,
+    SAMPLE_INTERVAL_MS, SCHEMA_VERSION, SCHEMA_VERSION_V2, SCHEMA_VERSION_V3,
 };
 
 /// Maximum sleep slice while waiting for a sampling deadline so cancellation stays responsive.
@@ -195,6 +197,9 @@ pub struct VolumeReading {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VolumeError {
     NotFixedDrive,
+    VolumeChanged,
+    InvalidVolumePath,
+    UnsupportedFilesystem,
     BaselineUnavailable,
     UnsupportedPlatform,
 }
@@ -351,9 +356,41 @@ impl VolumeProvider for ThreadedVolumeProvider<'_> {
     }
 }
 
+/// Wraps a `VolumeProvider` so the baseline sample must match an expected `VolumeId`.
+pub struct ExpectingVolumeProvider<P> {
+    inner: P,
+    expected_id: VolumeId,
+}
+
+impl<P> ExpectingVolumeProvider<P> {
+    pub fn new(inner: P, expected_id: VolumeId) -> Self {
+        Self { inner, expected_id }
+    }
+}
+
+impl<P: VolumeProvider> VolumeProvider for ExpectingVolumeProvider<P> {
+    fn read_baseline(&mut self) -> Result<VolumeReading, VolumeError> {
+        let reading = self.inner.read_baseline()?;
+        if reading.volume_id != self.expected_id {
+            return Err(VolumeError::VolumeChanged);
+        }
+        Ok(reading)
+    }
+
+    fn read_sample(&mut self, expected_id: &VolumeId) -> Result<u64, SampleReadError> {
+        if expected_id != &self.expected_id {
+            return Err(SampleReadError::IdentityChanged);
+        }
+        self.inner.read_sample(expected_id)
+    }
+}
+
 fn map_volume_error(err: VolumeError) -> CoreError {
     match err {
         VolumeError::NotFixedDrive => CoreError::NotFixedDrive,
+        VolumeError::VolumeChanged => CoreError::VolumeChanged,
+        VolumeError::InvalidVolumePath => CoreError::InvalidVolumePath,
+        VolumeError::UnsupportedFilesystem => CoreError::UnsupportedFilesystem,
         VolumeError::BaselineUnavailable => CoreError::BaselineUnavailable,
         VolumeError::UnsupportedPlatform => CoreError::UnsupportedPlatform,
     }
@@ -479,7 +516,7 @@ pub fn record_session_with_observer(
     )?;
     match doc {
         SessionDocument::V1(v1) => Ok(v1),
-        SessionDocument::V2(_) => Err(CoreError::InvalidSchema),
+        SessionDocument::V2(_) | SessionDocument::V3(_) => Err(CoreError::InvalidSchema),
     }
 }
 
@@ -502,13 +539,8 @@ impl FolderScanner for NoopScanner {
     }
 }
 
-/// Runs a bounded recording with optional watched folders on a separate scanner worker thread.
-///
-/// - With `folders` empty, returns `SessionDocument::V1` (exact M1/M2 format).
-/// - With 1..=8 `folders`, schedules a start scan after the baseline, a low-point scan
-///   whenever available bytes reach a new minimum at least 64 MiB below the previous
-///   low-point trigger and no scan is in flight, and an end scan after the final volume sample.
-/// - Stop and normal finish wait for the end scan within its budget; Cancel aborts immediately.
+/// Runs a bounded recording with optional watched folders on a separate scanner worker thread
+/// using the legacy single-folder `FolderScanner` trait (returns v1 when empty, v2 otherwise).
 #[allow(clippy::too_many_arguments)]
 pub fn record_session_with_folders<S: FolderScanner>(
     duration_secs: u64,
@@ -523,6 +555,68 @@ pub fn record_session_with_folders<S: FolderScanner>(
     scan_clock_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     scan_status: &mut dyn ScanStatusObserver,
 ) -> Result<SessionDocument, CoreError> {
+    record_session_core(
+        duration_secs,
+        clock,
+        provider,
+        cancel,
+        stop,
+        observer,
+        folders,
+        |paths| FolderScheduler::spawn(paths, scanner, scan_budget, scan_clock_ms),
+        false,
+        scan_status,
+    )
+}
+
+/// Runs a bounded recording with optional watched folders using a batch-deduplicating scanner.
+///
+/// - With `folders` empty, returns `SessionDocument::V1`.
+/// - With 1..=8 `folders`, returns `SessionDocument::V3` (`allocated_unique`).
+#[allow(clippy::too_many_arguments)]
+pub fn record_session_with_folders_v3<S: BatchFolderScanner>(
+    duration_secs: u64,
+    clock: &mut dyn Clock,
+    provider: &mut dyn VolumeProvider,
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+    folders: &[ValidatedFolder],
+    scanner: S,
+    scan_budget: ScanBudget,
+    scan_clock_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
+    scan_status: &mut dyn ScanStatusObserver,
+) -> Result<SessionDocument, CoreError> {
+    record_session_core(
+        duration_secs,
+        clock,
+        provider,
+        cancel,
+        stop,
+        observer,
+        folders,
+        |paths| FolderScheduler::spawn_batch(paths, scanner, scan_budget, scan_clock_ms),
+        true,
+        scan_status,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_session_core<F>(
+    duration_secs: u64,
+    clock: &mut dyn Clock,
+    provider: &mut dyn VolumeProvider,
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+    folders: &[ValidatedFolder],
+    spawn_scheduler: F,
+    emit_v3: bool,
+    scan_status: &mut dyn ScanStatusObserver,
+) -> Result<SessionDocument, CoreError>
+where
+    F: FnOnce(Vec<std::path::PathBuf>) -> FolderScheduler,
+{
     if !(MIN_RECORD_SECONDS..=MAX_RECORD_SECONDS).contains(&duration_secs) {
         return Err(CoreError::InvalidDuration);
     }
@@ -569,14 +663,21 @@ pub fn record_session_with_folders<S: FolderScanner>(
         None
     } else {
         let paths = folders.iter().map(|f| f.path().to_path_buf()).collect();
-        let mut sched = FolderScheduler::spawn(paths, scanner, scan_budget, scan_clock_ms);
+        let mut sched = spawn_scheduler(paths);
         sched.trigger(scan_status);
         Some(sched)
     };
 
     loop {
         if let Some(sched) = scheduler.as_mut() {
-            sched.poll_completed(scan_status);
+            if let Err(err) = sched.poll_completed(scan_status) {
+                sched.cancel_now();
+                return Err(if cancel.is_cancelled() {
+                    CoreError::Cancelled
+                } else {
+                    err
+                });
+            }
         }
 
         let mut early_stop = stop.is_stop_requested();
@@ -748,7 +849,14 @@ pub fn record_session_with_folders<S: FolderScanner>(
                     min_bytes = available_bytes;
                 }
                 if let Some(sched) = scheduler.as_mut() {
-                    sched.poll_completed(scan_status);
+                    if let Err(err) = sched.poll_completed(scan_status) {
+                        sched.cancel_now();
+                        return Err(if cancel.is_cancelled() {
+                            CoreError::Cancelled
+                        } else {
+                            err
+                        });
+                    }
                     if !sched.is_in_flight()
                         && last_low_trigger_bytes.saturating_sub(min_bytes)
                             >= LOW_POINT_SCAN_DROP_BYTES
@@ -806,7 +914,7 @@ pub fn record_session_with_folders<S: FolderScanner>(
             Ok(SessionDocument::V1(v1))
         }
         Some(sched) => {
-            let all_obs = if abnormal_end {
+            let (all_obs, watched_allocated_bytes) = if abnormal_end {
                 sched.abort_and_append_incomplete(last_elapsed_ms, scan_status)
             } else {
                 sched.finish(cancel, last_elapsed_ms, scan_status)?
@@ -819,12 +927,23 @@ pub fn record_session_with_folders<S: FolderScanner>(
                     observations,
                 })
                 .collect();
-            let v2 = compute_session_v2(SessionInputV2 {
-                version: SCHEMA_VERSION_V2,
-                samples,
-                folders: folder_inputs,
-            })?;
-            Ok(SessionDocument::V2(v2))
+            if emit_v3 {
+                let v3 = compute_session_v3(SessionInputV3 {
+                    version: SCHEMA_VERSION_V3,
+                    folder_metric: FOLDER_METRIC_ALLOCATED_UNIQUE.to_string(),
+                    samples,
+                    folders: folder_inputs,
+                    watched_allocated_bytes,
+                })?;
+                Ok(SessionDocument::V3(v3))
+            } else {
+                let v2 = compute_session_v2(SessionInputV2 {
+                    version: SCHEMA_VERSION_V2,
+                    samples,
+                    folders: folder_inputs,
+                })?;
+                Ok(SessionDocument::V2(v2))
+            }
         }
     }
 }

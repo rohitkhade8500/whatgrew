@@ -1,9 +1,10 @@
 use crate::error::CoreError;
 use crate::model::{
     validate_folder_label, ComputedSample, FolderInput, FolderSummary, RawSample, SessionDocument,
-    SessionInput, SessionInputDocument, SessionInputV2, SessionResult, SessionResultV2,
-    SessionSummary, SessionSummaryV2, SessionView, MAX_ELAPSED_MS, MAX_FOLDERS, MAX_SAMPLES,
-    MIN_SAMPLES, SCHEMA_VERSION, SCHEMA_VERSION_V2,
+    SessionInput, SessionInputDocument, SessionInputV2, SessionInputV3, SessionResult,
+    SessionResultV2, SessionResultV3, SessionSummary, SessionSummaryV2, SessionSummaryV3,
+    SessionView, FOLDER_METRIC_ALLOCATED_UNIQUE, MAX_ELAPSED_MS, MAX_FOLDERS, MAX_SAMPLES,
+    MIN_SAMPLES, SCHEMA_VERSION, SCHEMA_VERSION_V2, SCHEMA_VERSION_V3,
 };
 
 /// Validates a raw v1 session input and computes its exact summary.
@@ -33,20 +34,39 @@ pub fn compute_session_v2(input: SessionInputV2) -> Result<SessionResultV2, Core
     })
 }
 
-/// Validates and computes a v1 or v2 session document.
+/// Validates a raw v3 session input and computes its exact summary using union totals.
+pub fn compute_session_v3(input: SessionInputV3) -> Result<SessionResultV3, CoreError> {
+    if input.version != SCHEMA_VERSION_V3 || input.folder_metric != FOLDER_METRIC_ALLOCATED_UNIQUE {
+        return Err(CoreError::InvalidSchema);
+    }
+    let summary = compute_summary_v3(
+        &input.samples,
+        &input.folders,
+        &input.watched_allocated_bytes,
+    )?;
+    Ok(SessionResultV3 {
+        version: SCHEMA_VERSION_V3,
+        folder_metric: input.folder_metric,
+        samples: input.samples,
+        folders: input.folders,
+        watched_allocated_bytes: input.watched_allocated_bytes,
+        summary,
+    })
+}
+
+/// Validates and computes a v1, v2, or v3 session document.
 pub fn compute_session_document(input: SessionInputDocument) -> Result<SessionDocument, CoreError> {
     match input {
         SessionInputDocument::V1(v1) => Ok(SessionDocument::V1(compute_session(v1)?)),
         SessionInputDocument::V2(v2) => Ok(SessionDocument::V2(compute_session_v2(v2)?)),
+        SessionInputDocument::V3(v3) => Ok(SessionDocument::V3(compute_session_v3(v3)?)),
     }
 }
 
-/// Computes the exact v2 summary over validated volume samples and watched folder observations.
-pub fn compute_summary_v2(
-    samples: &[RawSample],
+fn compute_folder_summaries(
+    base: &SessionSummary,
     folders: &[FolderInput],
-) -> Result<SessionSummaryV2, CoreError> {
-    let base = compute_summary(samples)?;
+) -> Result<(Vec<FolderSummary>, bool, i128), CoreError> {
     if folders.is_empty() || folders.len() > MAX_FOLDERS {
         return Err(CoreError::InvalidSchema);
     }
@@ -128,6 +148,17 @@ pub fn compute_summary_v2(
         });
     }
 
+    Ok((folder_summaries, all_final_known, final_sum))
+}
+
+/// Computes the exact v2 summary over validated volume samples and watched folder observations.
+pub fn compute_summary_v2(
+    samples: &[RawSample],
+    folders: &[FolderInput],
+) -> Result<SessionSummaryV2, CoreError> {
+    let base = compute_summary(samples)?;
+    let (folder_summaries, all_final_known, final_sum) = compute_folder_summaries(&base, folders)?;
+
     let unexplained_final_bytes = match (base.net_bytes, all_final_known) {
         (Some(net), true) => Some(net - final_sum),
         _ => None,
@@ -140,6 +171,81 @@ pub fn compute_summary_v2(
         returned_bytes: base.returned_bytes,
         incomplete: base.incomplete,
         folders: folder_summaries,
+        unexplained_final_bytes,
+    })
+}
+
+/// Computes the exact v3 summary using deduplicated per-batch union totals.
+pub fn compute_summary_v3(
+    samples: &[RawSample],
+    folders: &[FolderInput],
+    watched_allocated_bytes: &[Option<u64>],
+) -> Result<SessionSummaryV3, CoreError> {
+    let base = compute_summary(samples)?;
+    let (folder_summaries, _, _) = compute_folder_summaries(&base, folders)?;
+
+    let batch_count = watched_allocated_bytes.len();
+    if batch_count == 0 || batch_count > MAX_SAMPLES {
+        return Err(CoreError::InvalidSchema);
+    }
+    for folder in folders {
+        if folder.observations.len() != batch_count {
+            return Err(CoreError::InvalidSchema);
+        }
+    }
+
+    for (batch_idx, &union_opt) in watched_allocated_bytes.iter().enumerate() {
+        let any_incomplete = folders
+            .iter()
+            .any(|folder| !folder.observations[batch_idx].complete);
+        if any_incomplete {
+            if union_opt.is_some() {
+                return Err(CoreError::InvalidSchema);
+            }
+            continue;
+        }
+        let Some(union_bytes) = union_opt else {
+            return Err(CoreError::InvalidSchema);
+        };
+        let mut max_bytes: u128 = 0;
+        let mut sum_bytes: u128 = 0;
+        for folder in folders {
+            let b = u128::from(
+                folder.observations[batch_idx]
+                    .bytes
+                    .ok_or(CoreError::InvalidSchema)?,
+            );
+            if b > max_bytes {
+                max_bytes = b;
+            }
+            sum_bytes = sum_bytes.checked_add(b).ok_or(CoreError::InvalidBytes)?;
+        }
+        let union_u128 = u128::from(union_bytes);
+        if union_u128 < max_bytes || union_u128 > sum_bytes {
+            return Err(CoreError::InvalidSchema);
+        }
+    }
+
+    let watched_final_change_bytes = match (
+        watched_allocated_bytes.first(),
+        watched_allocated_bytes.last(),
+    ) {
+        (Some(Some(first)), Some(Some(last))) => Some(i128::from(*last) - i128::from(*first)),
+        _ => None,
+    };
+    let unexplained_final_bytes = match (base.net_bytes, watched_final_change_bytes) {
+        (Some(net), Some(watched)) => Some(net - watched),
+        _ => None,
+    };
+
+    Ok(SessionSummaryV3 {
+        peak_bytes: base.peak_bytes,
+        peak_at_ms: base.peak_at_ms,
+        net_bytes: base.net_bytes,
+        returned_bytes: base.returned_bytes,
+        incomplete: base.incomplete,
+        folders: folder_summaries,
+        watched_final_change_bytes,
         unexplained_final_bytes,
     })
 }
@@ -611,5 +717,84 @@ mod tests {
             compute_summary_v2(&vol, &nine),
             Err(CoreError::InvalidSchema)
         );
+    }
+
+    #[test]
+    fn v3_summary_deduplicates_shared_links_unlink_and_reversed_order() {
+        let vol = samples(&[
+            (0, Some(10_000)),
+            (1_000, Some(4_880)),
+            (2_000, Some(4_880)),
+        ]);
+        let a = FolderInput {
+            label: "root-a".to_string(),
+            observations: vec![
+                obs(0, 10, Some(0)),
+                obs(990, 1_010, Some(4_096)),
+                obs(1_990, 2_010, Some(0)),
+            ],
+        };
+        let b = FolderInput {
+            label: "root-b".to_string(),
+            observations: vec![
+                obs(10, 20, Some(0)),
+                obs(1_010, 1_020, Some(4_096)),
+                obs(2_010, 2_020, Some(4_096)),
+            ],
+        };
+        let watched = vec![Some(0), Some(4_096), Some(4_096)];
+
+        let s_ab = compute_summary_v3(&vol, &[a.clone(), b.clone()], &watched).unwrap();
+        let s_ba = compute_summary_v3(&vol, &[b, a], &watched).unwrap();
+        assert_eq!(s_ab.watched_final_change_bytes, Some(4_096));
+        assert_eq!(s_ab.unexplained_final_bytes, Some(1_024));
+        assert_eq!(s_ab.folders[0].final_change_bytes, Some(0));
+        assert_eq!(s_ab.folders[1].final_change_bytes, Some(4_096));
+        assert_eq!(
+            s_ba.watched_final_change_bytes,
+            s_ab.watched_final_change_bytes
+        );
+        assert_eq!(s_ba.unexplained_final_bytes, s_ab.unexplained_final_bytes);
+    }
+
+    #[test]
+    fn v3_summary_enforces_union_bounds_lengths_and_null_propagation() {
+        let vol = samples(&[(0, Some(10_000)), (1_000, Some(4_880))]);
+        let a = FolderInput {
+            label: "a".to_string(),
+            observations: vec![obs(0, 10, Some(4_096))],
+        };
+        let b = FolderInput {
+            label: "b".to_string(),
+            observations: vec![obs(10, 20, Some(8_192))],
+        };
+
+        assert_eq!(
+            compute_summary_v3(&vol, &[a.clone(), b.clone()], &[Some(8_191)]),
+            Err(CoreError::InvalidSchema)
+        );
+        assert_eq!(
+            compute_summary_v3(&vol, &[a.clone(), b.clone()], &[Some(12_289)]),
+            Err(CoreError::InvalidSchema)
+        );
+        assert_eq!(
+            compute_summary_v3(&vol, &[a.clone(), b.clone()], &[None]),
+            Err(CoreError::InvalidSchema)
+        );
+        assert_eq!(
+            compute_summary_v3(&vol, &[a.clone(), b], &[Some(8_192), Some(8_192)]),
+            Err(CoreError::InvalidSchema)
+        );
+        let inc = FolderInput {
+            label: "b".to_string(),
+            observations: vec![obs(10, 20, None)],
+        };
+        assert_eq!(
+            compute_summary_v3(&vol, &[a.clone(), inc.clone()], &[Some(4_096)]),
+            Err(CoreError::InvalidSchema)
+        );
+        let ok_inc = compute_summary_v3(&vol, &[a, inc], &[None]).unwrap();
+        assert_eq!(ok_inc.watched_final_change_bytes, None);
+        assert_eq!(ok_inc.unexplained_final_bytes, None);
     }
 }

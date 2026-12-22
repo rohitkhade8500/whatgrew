@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::CoreError;
 use crate::folder::ScanStatusObserver;
-use crate::model::{DriveLetter, SessionDocument, SessionResult, VolumeId};
+use crate::model::{DriveLetter, RecordingTarget, SessionDocument, SessionResult, VolumeId};
 use crate::record::{
     record_session, record_session_with_observer, record_session_with_stop, Cancellation,
     MonotonicClock, SampleObserver, SampleReadError, StopSignal, VolumeError, VolumeProvider,
@@ -83,6 +83,74 @@ pub fn record_drive_with_observer(
 #[allow(clippy::too_many_arguments)]
 pub fn record_drive_with_folders(
     _drive: DriveLetter,
+    duration_secs: u64,
+    _folder_paths: &[PathBuf],
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+    _scan_status: &mut dyn ScanStatusObserver,
+) -> Result<SessionDocument, CoreError> {
+    let mut clock = MonotonicClock::new();
+    let mut provider = UnsupportedVolumeProvider;
+    let v1 = record_session_with_observer(
+        duration_secs,
+        &mut clock,
+        &mut provider,
+        cancel,
+        stop,
+        observer,
+    )?;
+    Ok(SessionDocument::V1(v1))
+}
+
+pub fn probe_volume_target(_target: &RecordingTarget) -> Result<VolumeId, CoreError> {
+    Err(CoreError::UnsupportedPlatform)
+}
+
+pub fn target_volume_id(_target: &RecordingTarget) -> Option<VolumeId> {
+    None
+}
+
+pub fn validate_folders_for_target(
+    _target: &RecordingTarget,
+    _raw_paths: &[PathBuf],
+) -> Result<Vec<crate::folder::ValidatedFolder>, CoreError> {
+    Err(CoreError::UnsupportedPlatform)
+}
+
+pub fn validate_folders_for_target_with_id(
+    _target: &RecordingTarget,
+    _expected_volume_id: &VolumeId,
+    _raw_paths: &[PathBuf],
+) -> Result<Vec<crate::folder::ValidatedFolder>, CoreError> {
+    Err(CoreError::UnsupportedPlatform)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_target_with_folders_expecting(
+    target: &RecordingTarget,
+    _expected_volume_id: &VolumeId,
+    duration_secs: u64,
+    folder_paths: &[PathBuf],
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+    scan_status: &mut dyn ScanStatusObserver,
+) -> Result<SessionDocument, CoreError> {
+    record_target_with_folders(
+        target,
+        duration_secs,
+        folder_paths,
+        cancel,
+        stop,
+        observer,
+        scan_status,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_target_with_folders(
+    _target: &RecordingTarget,
     duration_secs: u64,
     _folder_paths: &[PathBuf],
     cancel: &dyn Cancellation,

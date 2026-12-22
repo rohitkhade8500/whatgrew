@@ -30,7 +30,8 @@ export interface ScanInterval {
 }
 
 export interface SessionView {
-  version: 1 | 2
+  version: 1 | 2 | 3
+  folderMetric: 'logical' | 'allocated_unique' | null
   timeline: TimelinePoint[]
   segments: TimelinePoint[][]
   start: bigint
@@ -42,6 +43,8 @@ export interface SessionView {
   returned: bigint | null
   incomplete: boolean
   folders: FolderView[]
+  watchedAllocatedBytes: Array<bigint | null>
+  watchedFinalChange: bigint | null
   unexplainedFinal: bigint | null
   scanIntervals: ScanInterval[]
 }

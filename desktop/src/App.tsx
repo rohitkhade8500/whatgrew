@@ -1,11 +1,12 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
-import {readSession, type FolderView, type SessionView} from './session.mjs'
+import {readSession, type SessionView} from './session.mjs'
 import {
   buildChartPoints,
   classifyStillUsed,
   formatElapsedMs,
+  formatFolderCoverage,
   formatReturned,
   formatSignedUsageGb,
   formatUsageGb,
@@ -23,6 +24,16 @@ interface SampleEvent {
 interface ScanStatusEvent {
   active: boolean
   finishing: boolean
+}
+
+interface PlatformInfo {
+  mode: 'windows' | 'unix' | 'unsupported'
+  can_pick_volume: boolean
+}
+
+interface VolumeOption {
+  id: string
+  label: string
 }
 
 interface PickedFolder {
@@ -87,44 +98,33 @@ function buildSessionInputJson(view: SessionView): string {
     elapsed_ms: point.ms,
     available_bytes: point.available === null ? null : point.available.toString(),
   }))
-  if (view.version === 2) {
-    return JSON.stringify({
-      version: 2,
-      samples,
-      folders: view.folders.map((folder) => ({
-        label: folder.label,
-        observations: folder.observations.map((obs) => ({
-          started_ms: obs.startedMs,
-          finished_ms: obs.finishedMs,
-          bytes: obs.bytes === null ? null : obs.bytes.toString(),
-          files: obs.files,
-          unreadable_dirs: obs.unreadableDirs,
-          cloud_only_files: obs.cloudOnlyFiles,
-          complete: obs.complete,
-        })),
+  if (view.version === 2 || view.version === 3) {
+    const folders = view.folders.map((folder) => ({
+      label: folder.label,
+      observations: folder.observations.map((obs) => ({
+        started_ms: obs.startedMs,
+        finished_ms: obs.finishedMs,
+        bytes: obs.bytes === null ? null : obs.bytes.toString(),
+        files: obs.files,
+        unreadable_dirs: obs.unreadableDirs,
+        cloud_only_files: obs.cloudOnlyFiles,
+        complete: obs.complete,
       })),
-    })
+    }))
+    if (view.version === 3) {
+      return JSON.stringify({
+        version: 3,
+        folder_metric: 'allocated_unique',
+        samples,
+        folders,
+        watched_allocated_bytes: view.watchedAllocatedBytes.map((b) =>
+          b === null ? null : b.toString()
+        ),
+      })
+    }
+    return JSON.stringify({version: 2, samples, folders})
   }
   return JSON.stringify({version: 1, samples})
-}
-
-function formatFolderNote(folder: FolderView): string {
-  const parts: string[] = []
-  if (folder.incomplete) {
-    if (folder.unreadableDirs > 0) {
-      parts.push(
-        `Incomplete (${folder.unreadableDirs} unreadable ${
-          folder.unreadableDirs === 1 ? 'dir' : 'dirs'
-        })`
-      )
-    } else {
-      parts.push('Incomplete scan')
-    }
-  }
-  if (folder.cloudOnlyFiles > 0) {
-    parts.push(`${folder.cloudOnlyFiles} cloud-only excluded`)
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'Complete'
 }
 
 function formatDisplayLabels(labels: string[]): string[] {
@@ -141,14 +141,15 @@ export function App() {
   const reducedMotion = useMediaPreference('(prefers-reduced-motion: reduce)')
 
   const [screen, setScreen] = useState<Screen>('idle')
-  const [drives, setDrives] = useState<string[]>([])
-  const [selectedDrive, setSelectedDrive] = useState<string>('')
+  const [platform, setPlatform] = useState<PlatformInfo>({mode: 'windows', can_pick_volume: false})
+  const [volumes, setVolumes] = useState<VolumeOption[]>([])
+  const [selectedVolumeId, setSelectedVolumeId] = useState<string>('')
   const [durationInput, setDurationInput] = useState<string>('15')
   const [watchedFolders, setWatchedFolders] = useState<PickedFolder[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const [activeDrive, setActiveDrive] = useState<string>('')
+  const [activeVolumeLabel, setActiveVolumeLabel] = useState<string>('')
   const [targetSeconds, setTargetSeconds] = useState<number>(15)
   const [livePoints, setLivePoints] = useState<LiveTimelinePoint[]>([])
   const [liveElapsedMs, setLiveElapsedMs] = useState<number>(0)
@@ -164,20 +165,28 @@ export function App() {
   const isRecordingRef = useRef<boolean>(false)
   const discardDialogRef = useRef<HTMLDialogElement | null>(null)
 
-  const refreshDrives = useCallback(async () => {
+  const refreshVolumes = useCallback(async () => {
     try {
-      const list = await invoke<string[]>('list_drives')
-      setDrives(list)
-      setSelectedDrive((current) => (current && list.includes(current) ? current : list[0] ?? ''))
+      const info = await invoke<PlatformInfo>('get_platform_info')
+      setPlatform(info)
     } catch {
-      setDrives([])
-      setSelectedDrive('')
+      // Keep default mode if platform metadata call fails.
+    }
+    try {
+      const list = await invoke<VolumeOption[]>('list_volumes')
+      setVolumes(list)
+      setSelectedVolumeId((current) =>
+        current && list.some((item) => item.id === current) ? current : list[0]?.id ?? ''
+      )
+    } catch {
+      setVolumes([])
+      setSelectedVolumeId('')
     }
   }, [])
 
   useEffect(() => {
-    void refreshDrives()
-  }, [refreshDrives])
+    void refreshVolumes()
+  }, [refreshVolumes])
 
   const loadValidatedSession = useCallback((rawJson: string): boolean => {
     try {
@@ -275,32 +284,58 @@ export function App() {
     }
   }, [loadValidatedSession])
 
-  const handleDriveChange = async (nextDrive: string) => {
+  const selectedVolume = useMemo(
+    () => volumes.find((item) => item.id === selectedVolumeId) ?? null,
+    [volumes, selectedVolumeId]
+  )
+
+  const handleVolumeChange = async (nextVolumeId: string) => {
     setError(null)
-    if (nextDrive === selectedDrive) return
-    setSelectedDrive(nextDrive)
+    if (nextVolumeId === selectedVolumeId) return
+    setSelectedVolumeId(nextVolumeId)
     if (watchedFolders.length > 0) {
       setWatchedFolders([])
-      setNotice('Folders were cleared because the drive changed.')
+      setNotice(
+        platform.mode === 'windows'
+          ? 'Folders were cleared because the drive changed.'
+          : 'Folders were cleared because the volume changed.'
+      )
       try {
         await invoke('clear_folders')
       } catch {
-        // Keep the UI cleared and still surface the drive-change notice.
+        // Keep the UI cleared and still surface the volume-change notice.
       }
     } else {
       setNotice(null)
     }
   }
 
+  const handlePickVolume = async () => {
+    setError(null)
+    setNotice(null)
+    try {
+      const picked = await invoke<VolumeOption | null>('pick_volume')
+      if (!picked) return
+      setVolumes((prev) => (prev.some((item) => item.id === picked.id) ? prev : [...prev, picked]))
+      await handleVolumeChange(picked.id)
+    } catch (err) {
+      setError(typeof err === 'string' && err ? err : 'Target filesystem is not supported for local recording')
+    }
+  }
+
   const handleAddFolder = async () => {
     setError(null)
     setNotice(null)
-    if (!selectedDrive) {
-      setError('No local fixed drive selected')
+    if (!selectedVolumeId) {
+      setError(
+        platform.mode === 'windows'
+          ? 'No local fixed drive selected'
+          : 'No supported local volume selected'
+      )
       return
     }
     try {
-      const added = await invoke<PickedFolder | null>('pick_folder', {drive: selectedDrive})
+      const added = await invoke<PickedFolder | null>('pick_folder', {volumeId: selectedVolumeId})
       if (added) {
         setWatchedFolders((prev) => [...prev, added])
       }
@@ -322,8 +357,12 @@ export function App() {
   const handleStart = async () => {
     setError(null)
     setNotice(null)
-    if (!selectedDrive) {
-      setError('No local fixed drive selected')
+    if (!selectedVolume) {
+      setError(
+        platform.mode === 'windows'
+          ? 'No local fixed drive selected'
+          : 'No supported local volume selected'
+      )
       return
     }
     const seconds = validateDurationInput(durationInput)
@@ -339,17 +378,18 @@ export function App() {
     setScanFinishing(false)
     setStopping(false)
     setHasFoldersInRun(watchedFolders.length > 0)
-    setActiveDrive(selectedDrive)
+    setActiveVolumeLabel(selectedVolume.label)
     setTargetSeconds(seconds)
     isRecordingRef.current = true
     setScreen('recording')
 
     try {
-      await invoke('start_recording', {drive: selectedDrive, seconds})
+      await invoke('start_recording', {volumeId: selectedVolume.id, seconds})
     } catch (err) {
       isRecordingRef.current = false
       setScreen('idle')
       setError(typeof err === 'string' && err ? err : 'Could not start recording')
+      void refreshVolumes()
     }
   }
 
@@ -431,7 +471,7 @@ export function App() {
     setError(null)
     setNotice(null)
     setScreen('idle')
-    void refreshDrives()
+    void refreshVolumes()
   }
 
   const liveChartPoints = useMemo(() => buildChartPoints(livePoints), [livePoints])
@@ -479,7 +519,7 @@ export function App() {
               className={reducedMotion ? 'w-2 h-2 rounded-full' : 'w-2 h-2 rounded-full animate-pulse'}
               style={{backgroundColor: 'var(--accent)'}}
             />
-            <span>Recording on {activeDrive}</span>
+            <span>Recording on {activeVolumeLabel}</span>
           </div>
         )}
       </header>
@@ -518,7 +558,9 @@ export function App() {
           <section className="max-w-lg mx-auto py-6">
             <h1 className="text-2xl font-semibold tracking-tight">Record disk space change</h1>
             <p className="mt-2 text-sm" style={{color: 'var(--muted)'}}>
-              Reads available space on one local fixed drive. Read-only, no network requests.
+              {platform.mode === 'unsupported'
+                ? 'Live recording is not supported on this platform. You can still open and inspect saved sessions.'
+                : 'Reads available space on one local volume. Read-only, no network requests.'}
             </p>
 
             <div
@@ -526,14 +568,30 @@ export function App() {
               style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
             >
               <div>
-                <label htmlFor="drive-select" className="block text-sm font-medium mb-1.5">
-                  Drive
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="drive-select" className="block text-sm font-medium">
+                    {platform.mode === 'windows' ? 'Drive' : 'Volume'}
+                  </label>
+                  {platform.can_pick_volume && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePickVolume()}
+                      className="rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--panel-alt)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      Choose volume…
+                    </button>
+                  )}
+                </div>
                 <select
                   id="drive-select"
-                  value={selectedDrive}
-                  onChange={(event) => void handleDriveChange(event.target.value)}
-                  disabled={drives.length === 0}
+                  value={selectedVolumeId}
+                  onChange={(event) => void handleVolumeChange(event.target.value)}
+                  disabled={volumes.length === 0}
                   className="w-full rounded-lg border px-3 py-2 text-sm"
                   style={{
                     backgroundColor: 'var(--bg)',
@@ -541,16 +599,28 @@ export function App() {
                     color: 'var(--text)',
                   }}
                 >
-                  {drives.length === 0 ? (
-                    <option value="">No local fixed drives detected</option>
+                  {volumes.length === 0 ? (
+                    <option value="">
+                      {platform.mode === 'windows'
+                        ? 'No local fixed drives detected'
+                        : platform.mode === 'unix'
+                          ? 'Choose a folder on a supported local volume'
+                          : 'Live recording unavailable'}
+                    </option>
                   ) : (
-                    drives.map((drive) => (
-                      <option key={drive} value={drive}>
-                        {drive}
+                    volumes.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
                       </option>
                     ))
                   )}
                 </select>
+                {platform.mode === 'unix' && (
+                  <p className="mt-1.5 text-xs" style={{color: 'var(--dim)'}}>
+                    Choosing a folder here selects its local volume only. Watching a folder below is
+                    a separate opt-in.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -584,7 +654,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => void handleAddFolder()}
-                    disabled={drives.length === 0 || watchedFolders.length >= MAX_FOLDERS}
+                    disabled={volumes.length === 0 || watchedFolders.length >= MAX_FOLDERS}
                     className="rounded-lg border px-3 py-1.5 text-xs font-medium disabled:opacity-45 cursor-pointer"
                     style={{
                       backgroundColor: 'var(--panel-alt)',
@@ -621,7 +691,8 @@ export function App() {
                   </ul>
                 ) : (
                   <p className="mt-1.5 text-xs" style={{color: 'var(--dim)'}}>
-                    Only folder names are shown and saved. No full paths leave the backend.
+                    Only folder names are shown and saved (review them before sharing). No full
+                    paths leave the backend.
                   </p>
                 )}
               </div>
@@ -630,7 +701,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void handleStart()}
-                  disabled={drives.length === 0}
+                  disabled={volumes.length === 0}
                   className="rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   style={{
                     backgroundColor: 'var(--accent)',
@@ -660,7 +731,7 @@ export function App() {
           <section className="space-y-5">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <h1 className="text-2xl font-semibold tracking-tight">Recording on {activeDrive}</h1>
+                <h1 className="text-2xl font-semibold tracking-tight">Recording on {activeVolumeLabel}</h1>
                 <p
                   className="mt-1 text-sm font-mono-num"
                   aria-live="polite"
@@ -848,13 +919,22 @@ export function App() {
               />
             </div>
 
-            {resultView.version === 2 && resultView.folders.length > 0 && (
+            {(resultView.version === 2 || resultView.version === 3) &&
+              resultView.folders.length > 0 && (
               <div
                 className="rounded-xl border overflow-hidden"
                 style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
               >
-                <div className="px-3.5 py-1.5 border-b" style={{borderColor: 'var(--border)'}}>
+                <div
+                  className="px-3.5 py-1.5 border-b flex items-center justify-between gap-2"
+                  style={{borderColor: 'var(--border)'}}
+                >
                   <h2 className="text-xs font-medium">What grew</h2>
+                  <span className="text-[11px]" style={{color: 'var(--dim)'}}>
+                    {resultView.version === 3
+                      ? 'Allocated file sizes (deduplicated)'
+                      : 'Logical file sizes (legacy v2)'}
+                  </span>
                 </div>
                 <table className="w-full text-xs border-collapse">
                   <thead>
@@ -863,8 +943,12 @@ export function App() {
                       style={{color: 'var(--muted)', borderColor: 'var(--border)'}}
                     >
                       <th className="py-1.5 px-3.5 font-medium">Folder</th>
-                      <th className="py-1.5 px-3.5 font-medium text-right">Change at low point</th>
-                      <th className="py-1.5 px-3.5 font-medium text-right">Change at finish</th>
+                      <th className="py-1.5 px-3.5 font-medium text-right whitespace-nowrap">
+                        Change at low point
+                      </th>
+                      <th className="py-1.5 px-3.5 font-medium text-right whitespace-nowrap">
+                        Change at finish
+                      </th>
                       <th className="py-1.5 px-3.5 font-medium">Coverage</th>
                     </tr>
                   </thead>
@@ -875,30 +959,56 @@ export function App() {
                         className="border-b"
                         style={{borderColor: 'var(--border)'}}
                       >
-                        <td className="py-1.5 px-3.5 font-medium">
+                        <td className="py-1.5 px-3.5 font-medium break-all max-w-[240px]">
                           {resultDisplayLabels[index] ?? folder.label}
                         </td>
-                        <td className="py-1.5 px-3.5 text-right font-mono-num">
+                        <td className="py-1.5 px-3.5 text-right font-mono-num whitespace-nowrap">
                           {formatSignedUsageGb(folder.peakChange)}
                         </td>
-                        <td className="py-1.5 px-3.5 text-right font-mono-num">
+                        <td className="py-1.5 px-3.5 text-right font-mono-num whitespace-nowrap">
                           {formatSignedUsageGb(folder.finalChange)}
                         </td>
                         <td className="py-1.5 px-3.5 text-[11px]" style={{color: 'var(--muted)'}}>
-                          {formatFolderNote(folder)}
+                          {formatFolderCoverage(folder)}
                         </td>
                       </tr>
                     ))}
+                    {resultView.version === 3 && (
+                      <tr className="border-b" style={{borderColor: 'var(--border)'}}>
+                        <td className="py-1.5 px-3.5 font-medium whitespace-nowrap">
+                          Watched total (deduplicated)
+                        </td>
+                        <td
+                          className="py-1.5 px-3.5 text-right font-mono-num"
+                          style={{color: 'var(--dim)'}}
+                        >
+                          —
+                        </td>
+                        <td className="py-1.5 px-3.5 text-right font-mono-num whitespace-nowrap">
+                          {formatSignedUsageGb(resultView.watchedFinalChange)}
+                        </td>
+                        <td className="py-1.5 px-3.5 text-[11px]" style={{color: 'var(--dim)'}}>
+                          Shared hard links counted once across folders
+                        </td>
+                      </tr>
+                    )}
                     <tr>
-                      <td className="py-1.5 px-3.5 font-medium">Outside watched folders</td>
-                      <td className="py-1.5 px-3.5 text-right font-mono-num" style={{color: 'var(--dim)'}}>
+                      <td className="py-1.5 px-3.5 font-medium whitespace-nowrap">
+                        Unexplained change
+                      </td>
+                      <td
+                        className="py-1.5 px-3.5 text-right font-mono-num"
+                        style={{color: 'var(--dim)'}}
+                      >
                         —
                       </td>
-                      <td className="py-1.5 px-3.5 text-right font-mono-num">
+                      <td className="py-1.5 px-3.5 text-right font-mono-num whitespace-nowrap">
                         {formatSignedUsageGb(resultView.unexplainedFinal)}
                       </td>
                       <td className="py-1.5 px-3.5 text-[11px]" style={{color: 'var(--dim)'}}>
-                        Volume change minus watched folder totals
+                        {resultView.version === 3
+                          ? 'Volume change minus deduplicated watched total'
+                          : 'Volume change minus watched logical totals'}
                       </td>
                     </tr>
                   </tbody>
@@ -907,8 +1017,9 @@ export function App() {
                   className="px-3.5 py-1.5 text-[11px] border-t"
                   style={{color: 'var(--dim)', borderColor: 'var(--border)'}}
                 >
-                  Logical file sizes (hard links may be counted more than once) across each scan
-                  interval, not one instant. Cloud-only files are excluded.
+                  {resultView.version === 3
+                    ? 'Estimated OS-reported file allocation across each scan interval, not one instant. Rows may overlap for shared hard links; the watched total counts each file once. Sparse/compressed files, clones, snapshots, quotas, or links outside watched roots can differ from volume change. Cloud-only/dataless files are excluded. Cannot identify processes or guaranteed recoverable bytes.'
+                    : 'Logical file sizes (hard links may be counted more than once) across each scan interval, not one instant. Cloud-only files are excluded.'}
                 </p>
               </div>
             )}

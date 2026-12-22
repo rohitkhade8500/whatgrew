@@ -1,62 +1,38 @@
-# WhatGrew · First working recorder
+# WhatGrew Â· Delivery plan
 
-Open `C:\Coding\open source\WhatGrew` as the workspace in each IDE. Start a fresh conversation for each prompt. The shared files carry the results between IDEs. These assignments are prepared locally. There is no background synchronization of chat messages.
+## Working arrangement
 
-**Done means** a 15-second, user-initiated recording from one Windows drive produces real available-byte observations, and the desktop reader accepts its peak, recovery and signed final change. Folder attribution, the native window and public distribution have their own follow-up tasks. This milestone intentionally makes no claim about which process consumed the space.
+| Who | Responsibility |
+| --- | --- |
+| Codex | Product priorities, architecture, exact prompts, acceptance criteria and decisions after reviewing evidence |
+| Antigravity Â· Gemini Helium Extra | Day-to-day engineering across the repository, including implementation, debugging, tests, UI, CI, website and release preparation |
+| Kiro Â· Claude Opus 5.5 | A narrowly scoped second opinion only if the user chooses to escalate a specific issue |
+| Project owner | Publishing decisions, GitHub pushes and releases |
 
-## 1. Antigravity · Gemini Helium · Extra
+One active engineering assignment at a time. Helium reports results in the workspace. Codex reads the handoff, checks evidence and prepares the next prompt. Routine development does not consume Kiro credits. If an issue remains after Helium reproduces it and tries a fix, include the smallest failing example, attempted fix and remaining decision. Codex can then advise whether Opus would add value.
 
-Start here. [Helium settings](https://antigravity.google/docs/models/) call this thinking level Extra. Its job is the Rust recorder and native OS integration. [Core brief](.agents/rules/whatgrew-core.md)
+## M13 Â· Source review and hosted verification
 
-```text
-Implement WhatGrew M1 now. Read AGENTS.md, TEAM.md, .agents/rules/whatgrew-core.md and contracts/README.md. Own core/ only. Build the Rust library and whatgrew CLI, first replay and then the read-only Windows recorder. Run the M1 checks including the 15-second C: test if supported. If tools are missing, continue coding and list exactly what could not run. Write core/HANDOFF.md. Leave the UI, website and QA files alone.
-```
+Review the candidate source against the M12 checks. Keep the replay-first website active and leave public downloads disabled until release approval. The owner controls branch creation, commits, pushes, pull requests, workflow dispatch and publication. Review native Windows, Linux, macOS and website checks on the same revision before test packaging. Report pending checks explicitly.
 
-## 2. Kiro · Claude Sonnet 5.5
+The measurement rules are in [the session contract](docs/session-contract.md) and the recording formats are in [contracts](contracts/README.md). See [the contribution guide](CONTRIBUTING.md) for clean checkout commands. Internal development notes and optional IDE skills are maintained separately.
 
-Run this in parallel with step 1. This role writes independent tests based on the documented examples. Its work can start with Node alone. [QA brief](.kiro/steering/whatgrew-qa.md)
+## Verification
 
-```text
-Implement WhatGrew M1 acceptance tests. Read AGENTS.md, TEAM.md, .kiro/steering/whatgrew-qa.md and contracts/README.md. Own qa/ only. Create independent fixtures and a Node test suite for the replay CLI. Start now even if Rust is unavailable. Run what you can, distinguish skipped binary checks, and write qa/HANDOFF.md. Do not modify the engine or desktop.
-```
-
-## 3. Kiro · Claude Opus 5.5
-
-Use a new chat once both handoffs exist. Reserve the deeper review for actual code, its tests and any remaining blockers. [Review brief](.kiro/steering/whatgrew-review.md) · [Kiro model list](https://kiro.dev/docs/models/available-models/)
-
-```text
-Review WhatGrew M1. Read AGENTS.md, TEAM.md, .kiro/steering/whatgrew-review.md and both HANDOFF.md files in core/ and qa/. Inspect the code and test evidence against contracts/README.md. Prioritize wrong disk measurements, missed samples, privacy leaks and false passing tests. Write only reviews/m1.md with severity, file and line, reproduction, owner and an integration verdict. Leave implementation unchanged.
-```
-
-## 4. Codex · Integration
-
-Codex owns the session format, desktop client, integration tests, shared decisions and release readiness. Once the handoffs are present, Codex can read them directly in this workspace. No need to paste long transcripts.
-
-```text
-Integrate WhatGrew M1. Read core/HANDOFF.md, qa/HANDOFF.md and reviews/m1.md. Verify the actual source, resolve blocking findings with the owners, run the checks in TEAM.md and report what passed on Windows. If the recorder is ready, wire it to the desktop Record, Stop and Replay flow.
-```
-
-### M1 checks
-
-Run from the root in PowerShell. Helium runs the Rust checks and both tools/check-core.mjs commands. Sonnet can run its fixture suite independently. Codex runs the full sequence after handoff. No test should write workloads to the user's disk to simulate growth.
+Use [CONTRIBUTING.md](CONTRIBUTING.md) for format, Clippy, Rust tests, CLI build and frontend build. In a Windows PowerShell terminal at the repository root, run the remaining checks with the compiled CLI selected.
 
 ```powershell
-node --test desktop/test/session.test.mjs
-cargo fmt --manifest-path core/Cargo.toml --check
-cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path core/Cargo.toml
-cargo build --manifest-path core/Cargo.toml --bin whatgrew
+node --test desktop/test/ tools/test/
 $env:WHATGREW_BIN = (Resolve-Path 'core/target/debug/whatgrew.exe').Path
 node --test qa/acceptance/replay.test.mjs
 node tools/check-core.mjs
-node tools/check-core.mjs --live C:
+& $env:WHATGREW_BIN replay docs/demo/demo-session.json
+node --test qa/selftest/harness.test.mjs
+node --test qa/selftest/entrypoint.test.mjs
 ```
 
-The last command is the only live test. Run it on Windows with a local fixed C: drive. If Cargo has a custom target directory, set WHATGREW_BIN to the actual executable location. Do not treat skipped tests as evidence of readiness. Capturing a flat line on a quiet drive is a valid result.
+Check for zero skipped binary cases. A local pass cannot confirm hosted status. If the Windows junction test cannot create its temporary fixture, report the environmental cause and retry in an appropriate local development environment. Do not remove the assertion.
 
-### Setup and next milestones
+## Queued work Â· Wait for the next prompt
 
-- The initial machine check found Node, Git and a WebView2 directory. Cargo, rustc, rustup, a Visual Studio C++ installation and the Windows SDK were not detected in the usual locations. Check again from the IDE terminal. The Rust MSVC build needs a working linker and SDK. The [Windows prerequisites for Tauri 2](https://v2.tauri.app/start/prerequisites/) cover Desktop development with C++, WebView2 and Rust. System installers are separate from the source tasks.
-- Codex owns the proposed Tauri 2 shell. Use the Rust library in-process and send typed session data to the UI. The CLI is for testing and automation. Provide a visible recording state, Stop, gaps, replay and a local redacted report. Preserve the sample preview separately.
-- Helium adds explicitly selected folder observations and native macOS and Linux adapters in follow-up work. Sonnet adds reproducible tests. Opus reviews cross-platform correctness. Verify each OS on its own hardware or runner.
-- Codex owns the separate website. Leave the existing prototype untouched during M1. Use [CompressO](https://compresso.codeforreal.com/) as the reference for concise navigation, a plain-language promise, a prominent real app window and direct download and GitHub actions when available. Show actual results and specific tasks. Replace generic decorative effects and stock feature grids with original WhatGrew screenshots and clear explanations. Do not invent releases, stars or testimonials.
+- **Launch** â€” Owner review of hosted evidence, public distribution and publishing.

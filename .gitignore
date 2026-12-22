@@ -3,3 +3,6 @@ node_modules/
 desktop/dist/
 desktop/src-tauri/gen/
 WhatGrew-Preview.zip
+.tmp-skill-setup/
+.agents/plugins/
+.gemini/plugins/

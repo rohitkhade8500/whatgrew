@@ -13,4 +13,11 @@ export function formatSignedUsageGb(bytes: bigint | null): string
 export function buildChartPoints(
   timeline: Array<{ms: number; change: bigint | null}>
 ): Array<[number, number | null]>
+export function formatFolderCoverage(folder: {
+  observations: Array<{
+    complete: boolean
+    unreadableDirs: number
+    cloudOnlyFiles: number
+  }>
+}): string
 export function validateDurationInput(raw: string): number | null

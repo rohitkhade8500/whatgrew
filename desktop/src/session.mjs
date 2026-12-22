@@ -1,5 +1,6 @@
-// v1/v2 wire values stay as decimal strings until the desktop boundary.
+// v1/v2/v3 wire values stay as decimal strings until the desktop boundary.
 const U64_MAX = (1n << 64n) - 1n
+const FOLDER_METRIC_V3 = 'allocated_unique'
 
 function requireShape(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
@@ -55,7 +56,7 @@ function mergeIntervals(intervals) {
   return merged
 }
 
-function readFoldersV2(rawFolders, peakAtMs, net, summary) {
+function readFoldersCommon(rawFolders, peakAtMs, summary) {
   if (!Array.isArray(rawFolders) || rawFolders.length < 1 || rawFolders.length > 8) {
     throw new RangeError('Invalid folder count')
   }
@@ -175,17 +176,68 @@ function readFoldersV2(rawFolders, peakAtMs, net, summary) {
     })
   }
 
-  const unexplainedFinal = net === null || !allFinalKnown ? null : net - finalSum
+  return {
+    folders: parsedFolders,
+    allFinalKnown,
+    finalSum,
+    scanIntervals: mergeIntervals(rawIntervals),
+  }
+}
+
+function readWatchedAllocatedV3(rawWatched, parsedFolders, net, summary) {
+  if (!Array.isArray(rawWatched) || rawWatched.length < 1 || rawWatched.length > 10000) {
+    throw new RangeError('Invalid watched_allocated_bytes count')
+  }
+  const batchCount = rawWatched.length
+  for (const folder of parsedFolders) {
+    if (folder.observations.length !== batchCount) {
+      throw new RangeError('Mismatched folder observation length')
+    }
+  }
+
+  const watched = []
+  for (let k = 0; k < batchCount; k++) {
+    const raw = rawWatched[k]
+    const anyIncomplete = parsedFolders.some((f) => !f.observations[k].complete)
+    if (anyIncomplete) {
+      if (raw !== null) {
+        throw new TypeError('watched_allocated_bytes must be null when any folder in batch is incomplete')
+      }
+      watched.push(null)
+      continue
+    }
+    if (raw === null) {
+      throw new TypeError('watched_allocated_bytes cannot be null when all folders in batch are complete')
+    }
+    const unionBytes = parseBytes(raw)
+    let maxBytes = 0n
+    let sumBytes = 0n
+    for (const folder of parsedFolders) {
+      const b = folder.observations[k].bytes
+      if (b > maxBytes) maxBytes = b
+      sumBytes += b
+    }
+    if (unionBytes < maxBytes || unionBytes > sumBytes) {
+      throw new RangeError('watched_allocated_bytes out of [max, sum] bounds')
+    }
+    watched.push(unionBytes)
+  }
+
+  const firstUnion = watched[0]
+  const lastUnion = watched.at(-1)
+  const watchedFinalChange = firstUnion === null || lastUnion === null ? null : lastUnion - firstUnion
+  const expectedWatchedChange = watchedFinalChange === null ? null : String(watchedFinalChange)
+  if (summary.watched_final_change_bytes !== expectedWatchedChange) {
+    throw new TypeError('Inconsistent session summary field watched_final_change_bytes')
+  }
+
+  const unexplainedFinal = net === null || watchedFinalChange === null ? null : net - watchedFinalChange
   const expectedUnexplained = unexplainedFinal === null ? null : String(unexplainedFinal)
   if (summary.unexplained_final_bytes !== expectedUnexplained) {
     throw new TypeError('Inconsistent session summary field unexplained_final_bytes')
   }
 
-  return {
-    folders: parsedFolders,
-    unexplainedFinal,
-    scanIntervals: mergeIntervals(rawIntervals),
-  }
+  return {watchedAllocatedBytes: watched, watchedFinalChange, unexplainedFinal}
 }
 
 // Validate the recorder response before rendering. Each path stops at a gap.
@@ -199,6 +251,11 @@ export function readSession(result) {
     requireShape(result, ['version', 'samples', 'summary'])
   } else if (version === 2) {
     requireShape(result, ['version', 'samples', 'folders', 'summary'])
+  } else if (version === 3) {
+    requireShape(result, ['version', 'folder_metric', 'samples', 'folders', 'watched_allocated_bytes', 'summary'])
+    if (result.folder_metric !== FOLDER_METRIC_V3) {
+      throw new TypeError('Invalid folder_metric')
+    }
   } else {
     throw new RangeError('Unsupported session version')
   }
@@ -262,6 +319,7 @@ export function readSession(result) {
     }
     return {
       version: 1,
+      folderMetric: null,
       timeline,
       segments,
       start,
@@ -273,20 +331,63 @@ export function readSession(result) {
       returned,
       incomplete,
       folders: [],
+      watchedAllocatedBytes: [],
+      watchedFinalChange: null,
       unexplainedFinal: null,
       scanIntervals: [],
     }
   }
 
-  requireShape(summary, [...Object.keys(expectedBase), 'folders', 'unexplained_final_bytes'])
+  if (version === 2) {
+    requireShape(summary, [...Object.keys(expectedBase), 'folders', 'unexplained_final_bytes'])
+    for (const key of Object.keys(expectedBase)) {
+      if (summary[key] !== expectedBase[key]) {
+        throw new TypeError('Inconsistent session summary field ' + key)
+      }
+    }
+    const common = readFoldersCommon(result.folders, peakAtMs, summary)
+    const unexplainedFinal = net === null || !common.allFinalKnown ? null : net - common.finalSum
+    const expectedUnexplained = unexplainedFinal === null ? null : String(unexplainedFinal)
+    if (summary.unexplained_final_bytes !== expectedUnexplained) {
+      throw new TypeError('Inconsistent session summary field unexplained_final_bytes')
+    }
+    return {
+      version: 2,
+      folderMetric: 'logical',
+      timeline,
+      segments,
+      start,
+      minimum,
+      end,
+      peak,
+      peakAtMs,
+      net,
+      returned,
+      incomplete,
+      folders: common.folders,
+      watchedAllocatedBytes: [],
+      watchedFinalChange: null,
+      unexplainedFinal,
+      scanIntervals: common.scanIntervals,
+    }
+  }
+
+  requireShape(summary, [
+    ...Object.keys(expectedBase),
+    'folders',
+    'watched_final_change_bytes',
+    'unexplained_final_bytes',
+  ])
   for (const key of Object.keys(expectedBase)) {
     if (summary[key] !== expectedBase[key]) {
       throw new TypeError('Inconsistent session summary field ' + key)
     }
   }
-  const v2 = readFoldersV2(result.folders, peakAtMs, net, summary)
+  const common = readFoldersCommon(result.folders, peakAtMs, summary)
+  const v3 = readWatchedAllocatedV3(result.watched_allocated_bytes, common.folders, net, summary)
   return {
-    version: 2,
+    version: 3,
+    folderMetric: 'allocated_unique',
     timeline,
     segments,
     start,
@@ -297,8 +398,10 @@ export function readSession(result) {
     net,
     returned,
     incomplete,
-    folders: v2.folders,
-    unexplainedFinal: v2.unexplainedFinal,
-    scanIntervals: v2.scanIntervals,
+    folders: common.folders,
+    watchedAllocatedBytes: v3.watchedAllocatedBytes,
+    watchedFinalChange: v3.watchedFinalChange,
+    unexplainedFinal: v3.unexplainedFinal,
+    scanIntervals: common.scanIntervals,
   }
 }

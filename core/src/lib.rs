@@ -19,37 +19,49 @@ use std::path::Path;
 
 pub use crate::error::CoreError;
 pub use crate::folder::{
-    validate_folders_for_drive, validate_watched_folders, FolderScanner, FsFolderScanner,
-    ScanBudget, ScanOutcome, ScanStatusObserver, ValidatedFolder,
+    classify_entry, is_cloud_only_attributes, is_cloud_reparse_tag, scan_batch_with_fs,
+    validate_folders_for_drive, validate_watched_folders, AllocatedBatchScanner, AttrSource,
+    BatchDedupState, BatchFolderScanner, DedupError, DirEntryMeta, DirReadError, EntryInfo,
+    EntryKind, FileIdentity, FileProbeError, FolderFs, FolderScanner, FsFolderScanner,
+    LocalFileProbe, RootProbeError, ScanBatchOutcome, ScanBudget, ScanOutcome, ScanStatusObserver,
+    ValidatedFolder,
 };
 pub use crate::json::{
     parse_session_document, parse_session_input, serialize_session_document,
     serialize_session_input_document, serialize_session_result, serialize_session_result_v2,
+    serialize_session_result_v3,
 };
 pub use crate::measure::{
     build_session_view, compute_session, compute_session_document, compute_session_v2,
-    compute_summary, compute_summary_v2,
+    compute_session_v3, compute_summary, compute_summary_v2, compute_summary_v3,
 };
 pub use crate::model::{
     parse_record_seconds, validate_folder_label, ComputedSample, DriveLetter, FolderInput,
-    FolderObservation, FolderSummary, RawSample, SessionDocument, SessionInput,
-    SessionInputDocument, SessionInputV2, SessionResult, SessionResultV2, SessionSummary,
-    SessionSummaryV2, SessionView, VolumeId, LOW_POINT_SCAN_DROP_BYTES, MAX_ELAPSED_MS,
-    MAX_FOLDERS, MAX_FOLDER_LABEL_CHARS, MAX_RECORD_SECONDS, MAX_REPLAY_BYTES, MAX_SAMPLES,
-    MAX_SCAN_DURATION_MS, MAX_SCAN_ENTRIES, MIN_RECORD_SECONDS, MIN_SAMPLES, SAMPLE_INTERVAL_MS,
-    SCAN_CANCEL_CHECK_INTERVAL, SCHEMA_VERSION, SCHEMA_VERSION_V2,
+    FolderObservation, FolderSummary, RawSample, RecordingTarget, SessionDocument, SessionInput,
+    SessionInputDocument, SessionInputV2, SessionInputV3, SessionResult, SessionResultV2,
+    SessionResultV3, SessionSummary, SessionSummaryV2, SessionSummaryV3, SessionView, VolumeId,
+    FOLDER_METRIC_ALLOCATED_UNIQUE, LOW_POINT_SCAN_DROP_BYTES, MAX_DEDUP_IDENTITIES,
+    MAX_ELAPSED_MS, MAX_FOLDERS, MAX_FOLDER_LABEL_CHARS, MAX_RECORD_SECONDS, MAX_REPLAY_BYTES,
+    MAX_SAMPLES, MAX_SCAN_DEPTH, MAX_SCAN_DURATION_MS, MAX_SCAN_ENTRIES, MIN_RECORD_SECONDS,
+    MIN_SAMPLES, SAMPLE_INTERVAL_MS, SCAN_CANCEL_CHECK_INTERVAL, SCHEMA_VERSION, SCHEMA_VERSION_V2,
+    SCHEMA_VERSION_V3,
+};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use crate::platform::SignalCancelGuard;
+pub use crate::platform::{
+    drive_volume_id, list_fixed_drives, probe_volume_target, record_drive,
+    record_drive_with_folders, record_drive_with_observer, record_drive_with_stop,
+    record_target_with_folders, record_target_with_folders_expecting, target_volume_id,
+    validate_folders_for_target, validate_folders_for_target_with_id, volume_id_for_path,
 };
 #[cfg(windows)]
-pub use crate::platform::ConsoleCtrlGuard;
-pub use crate::platform::{
-    drive_volume_id, list_fixed_drives, record_drive, record_drive_with_folders,
-    record_drive_with_observer, record_drive_with_stop, volume_id_for_path,
-};
+pub use crate::platform::{ConsoleCtrlGuard, Win32FolderFs};
 pub use crate::record::{
-    record_session, record_session_with_folders, record_session_with_observer,
-    record_session_with_stop, CancelToken, Cancellation, Clock, MonotonicClock, SampleObserver,
-    SampleReadError, StopSignal, StopToken, ThreadedVolumeProvider, VolumeError, VolumeProvider,
-    VolumeReading, DEFAULT_PROBE_TIMEOUT,
+    record_session, record_session_with_folders, record_session_with_folders_v3,
+    record_session_with_observer, record_session_with_stop, CancelToken, Cancellation, Clock,
+    ExpectingVolumeProvider, MonotonicClock, SampleObserver, SampleReadError, StopSignal,
+    StopToken, ThreadedVolumeProvider, VolumeError, VolumeProvider, VolumeReading,
+    DEFAULT_PROBE_TIMEOUT,
 };
 
 fn read_bounded_regular_file(path: &Path) -> Result<Vec<u8>, CoreError> {

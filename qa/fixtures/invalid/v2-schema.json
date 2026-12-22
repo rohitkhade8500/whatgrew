@@ -1,14 +1,14 @@
 [
   {
     "id": "v2-version-3",
-    "reason": "version.invalid",
-    "why": "Unsupported version 3 with folders present",
+    "reason": "schema.missing_field",
+    "why": "A v2-shaped object with only version changed to 3 must fail (missing folder_metric and watched_allocated_bytes)",
     "text": "{\"version\":3,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
   },
   {
     "id": "v2-version-3-no-folders",
-    "reason": "version.invalid",
-    "why": "Unsupported version 3 without folders",
+    "reason": "schema.missing_field",
+    "why": "Version 3 without folders, folder_metric, and watched_allocated_bytes",
     "text": "{\"version\":3,\"samples\":[@S0@,@S1@]}"
   },
   {
