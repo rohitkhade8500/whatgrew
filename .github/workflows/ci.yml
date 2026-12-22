@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Check core formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
+
+      - name: Lint core
+        run: cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test core
+        run: cargo test --manifest-path core/Cargo.toml
+
+      - name: Build whatgrew CLI
+        run: cargo build --manifest-path core/Cargo.toml --bin whatgrew
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check src-tauri formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: Lint src-tauri
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test src-tauri
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Run Node unit tests
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs
+
+      - name: Run QA acceptance suite
+        shell: pwsh
+        run: |
+          $env:WHATGREW_BIN = (Resolve-Path 'core/target/debug/whatgrew.exe').Path
+          node --test qa/acceptance/replay.test.mjs
+
+      - name: Run check-core replay integration check
+        run: node tools/check-core.mjs
+
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check core formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
+
+      - name: Lint core
+        run: cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test core
+        run: cargo test --manifest-path core/Cargo.toml
+
+      - name: Build whatgrew CLI
+        run: cargo build --manifest-path core/Cargo.toml --bin whatgrew
+
+      - name: Run replay QA suite (record is unsupported on Linux)
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node --test qa/acceptance/replay.test.mjs
