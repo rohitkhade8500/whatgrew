@@ -42,4 +42,11 @@ Start only on an explicit action. Store a local volume identity, available-byte 
 
 The fixture folders balance exactly for illustration. Real volume and folder measurements can diverge. Preserve unexplained changes. Never infer which process caused the change, what can be deleted, or which bytes are recoverable. Warn on differences in scope, volume, metric or coverage before comparing. Each run's peak may occur at a different time.
 
+### Folder measurement limits (v2)
+
+- Sizes are logical file sizes, not allocated clusters.
+- Hard links (for example, `pnpm` stores) may be counted more than once.
+- Folder scans take time, so folder numbers describe the scan interval (`started_ms` through `finished_ms`), not one instant.
+- Cloud-only or offline placeholder files are counted in `cloud_only_files` and excluded from logical `bytes`, and unreadable directories mark the observation incomplete (`bytes: null`).
+
 Shared reports use fixed categories, relative times, sizes and coverage. Omit raw paths, filenames, usernames, command lines, custom names, notes, volume identifiers and file contents. Require a preview and an explicit local copy or export action. Do not transmit reports automatically.

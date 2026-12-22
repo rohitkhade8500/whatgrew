@@ -7,7 +7,7 @@ Scope for this pass: `core/`, `tools/`, `contracts/README.md`, plus the authoriz
 ## M3 Progress log
 
 - [x] Step 0 · Git init, M2 baseline commit, M3 ownership, fix M2-1 and M2-2
-- [ ] Step 1 · Contract v2 in `contracts/README.md` and measurement limits in `docs/session-contract.md`
+- [x] Step 1 · Contract v2 in `contracts/README.md` and measurement limits in `docs/session-contract.md`
 - [ ] Step 2 · Core scanner, v2 replay/measure/JSON codec, scheduler, CLI `--folder`, and tests
 - [ ] Step 3 · Desktop reader (`session.mjs`) v2 support and tests
 - [ ] Step 4 · Desktop UI (folder picker, scan status, "What grew" table, scan bands, light/dark screenshots)
