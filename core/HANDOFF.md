@@ -4,6 +4,15 @@ Status: **M3 (folder attribution, session format v2) is implemented, verified on
 
 Scope for M3: `core/`, `tools/`, `desktop/`, `contracts/`, and `docs/session-contract.md`, plus authorized M3 owner/scope lines in `AGENTS.md` and `.agents/rules/whatgrew-core.md`. No files in `qa/`, `reviews/`, or `preview/` were edited (confirmed via git history). Regarding M2-3 in `reviews/m2.md`: this contributor did not create or edit `qa/lib/cases/record-args-cases.mjs`.
 
+## M5 Progress log
+
+- [x] Step 0 · Add M5 progress log to `core/HANDOFF.md`
+- [ ] Step 1 · Fixes from `reviews/m4.md` (M4-2 identifier, M4-3 zip & `preview/README.md`, M4-4 compact 960×680 @ 125% layout)
+- [ ] Step 2 · Dry run of offline desktop build workload (free space check, timing, final size, cleanup)
+- [ ] Step 3 · Real recorded demo (`C:`, 300 s, `wg-demo-target`), `docs/demo/demo-session.json`, and 4 new screenshots
+- [ ] Step 4 · Honest `README.md` caption with real numbers and `preview/` prototype link
+- [ ] Step 5 · Rerun all checks (598 QA), `npm run tauri build`, and final M5 handoff
+
 ## M4 Progress log
 
 - [x] Step 0 · Commit uncommitted `qa/` suite, update M4 ownership, add M4 progress log
