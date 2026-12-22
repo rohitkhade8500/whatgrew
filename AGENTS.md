@@ -4,8 +4,8 @@ Implementation is active. Open this directory as the project root. Read `TEAM.md
 
 ## Owners
 
-- Codex is inactive for M1–M3 (previously owned `desktop/`, `contracts/`, `tools/`, documentation, integration, design and the future separate website).
-- Antigravity with Gemini Helium owns `core/`, `tools/`, `desktop/`, `contracts/` and `docs/session-contract.md` for M3 (do not edit `qa/`, `reviews/` or `preview/`). Follow `.agents/rules/whatgrew-core.md`.
+- Codex is inactive for M1–M4 (previously owned `desktop/`, `contracts/`, `tools/`, documentation, integration, design and the future separate website).
+- Antigravity with Gemini Helium owns `core/`, `tools/`, `desktop/`, `contracts/`, `docs/`, the root `README.md`, `LICENSE`, `CONTRIBUTING.md` and `.github/` for M4 (do not edit `qa/`, `reviews/`, `preview/` or `website/`). Follow `.agents/rules/whatgrew-core.md`.
 - Kiro with Claude Sonnet owns `qa/`. Follow `.kiro/steering/whatgrew-qa.md`.
 - Kiro with Claude Opus reviews the completed implementation and writes only `reviews/m1.md`. Follow `.kiro/steering/whatgrew-review.md`.
 

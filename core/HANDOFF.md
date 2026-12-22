@@ -4,6 +4,15 @@ Status: **M3 (folder attribution, session format v2) is implemented, verified on
 
 Scope for M3: `core/`, `tools/`, `desktop/`, `contracts/`, and `docs/session-contract.md`, plus authorized M3 owner/scope lines in `AGENTS.md` and `.agents/rules/whatgrew-core.md`. No files in `qa/`, `reviews/`, or `preview/` were edited (confirmed via git history). Regarding M2-3 in `reviews/m2.md`: this contributor did not create or edit `qa/lib/cases/record-args-cases.mjs`.
 
+## M4 Progress log
+
+- [x] Step 0 · Commit uncommitted `qa/` suite, update M4 ownership, add M4 progress log
+- [ ] Step 1 · Fix `reviews/m3.md` (M3-1, M3-2, M3-3 a–d) and rerun all checks (598 QA)
+- [ ] Step 2 · Windows NSIS installer (`tauri.conf.json`, icons, `tauri build`, silent install/launch/uninstall test)
+- [ ] Step 3 · Real 90 s demo recording (`%TEMP%\wg-demo-target`), `docs/demo/demo-session.json`, and real screenshots (`idle.png`, `recording.png`, `result.png`, `result-light.png`)
+- [ ] Step 4 · Public repo files (`README.md`, `LICENSE`, `CONTRIBUTING.md`, `.github/workflows/ci.yml`)
+- [ ] Step 5 · Final M4 handoff in `core/HANDOFF.md`
+
 ## M3 Progress log
 
 - [x] Step 0 · Git init, M2 baseline commit (`e1508a8`), M3 ownership, fix M2-1 and M2-2 (`db95737`)
