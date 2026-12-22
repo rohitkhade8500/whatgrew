@@ -8,6 +8,7 @@ import {
   formatDecimalGb,
   formatElapsedMs,
   formatReturned,
+  formatSignedUsageGb,
   formatUsageGb,
   validateDurationInput,
 } from '../src/format.mjs'
@@ -77,6 +78,10 @@ test('classifyStillUsed and formatReturned handle positive, negative, zero, and 
   })
   assert.equal(formatReturned(21_000_000_000n), '21.00 GB')
   assert.equal(formatReturned(null), 'Unknown')
+  assert.equal(formatSignedUsageGb(0n), '0.00 GB')
+  assert.equal(formatSignedUsageGb(40_000_000n), '+0.04 GB')
+  assert.equal(formatSignedUsageGb(-10_000_000n), '-0.01 GB')
+  assert.equal(formatSignedUsageGb(null), 'Unknown')
 })
 
 test('buildChartPoints keeps null breaks and validateDurationInput enforces 1..300', () => {

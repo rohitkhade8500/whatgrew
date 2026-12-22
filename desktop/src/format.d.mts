@@ -9,6 +9,7 @@ export function classifyStillUsed(netBytes: bigint | null): {
   moreFree: boolean
 }
 export function formatReturned(returnedBytes: bigint | null): string
+export function formatSignedUsageGb(bytes: bigint | null): string
 export function buildChartPoints(
   timeline: Array<{ms: number; change: bigint | null}>
 ): Array<[number, number | null]>

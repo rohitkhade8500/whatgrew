@@ -1,16 +1,30 @@
 import {useEffect, useRef} from 'react'
 import * as echarts from 'echarts/core'
 import {LineChart} from 'echarts/charts'
-import {GridComponent, MarkPointComponent, TooltipComponent} from 'echarts/components'
+import {
+  GridComponent,
+  MarkAreaComponent,
+  MarkPointComponent,
+  TooltipComponent,
+} from 'echarts/components'
 import {CanvasRenderer} from 'echarts/renderers'
 import type {EChartsCoreOption} from 'echarts/core'
 import {bytesToDecimalGbNumber, formatElapsedMs} from '../format.mjs'
+import type {ScanInterval} from '../session.mjs'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, CanvasRenderer])
+echarts.use([
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  MarkPointComponent,
+  MarkAreaComponent,
+  CanvasRenderer,
+])
 
 interface SpaceChartProps {
   points: Array<[number, number | null]>
   peak?: {ms: number; bytes: bigint}
+  scanIntervals?: ScanInterval[]
   isDark: boolean
   reducedMotion: boolean
   ariaLabel: string
@@ -35,7 +49,14 @@ function chooseAxisDecimals(points: Array<[number, number | null]>): number {
   return 6
 }
 
-export function SpaceChart({points, peak, isDark, reducedMotion, ariaLabel}: SpaceChartProps) {
+export function SpaceChart({
+  points,
+  peak,
+  scanIntervals = [],
+  isDark,
+  reducedMotion,
+  ariaLabel,
+}: SpaceChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
 
@@ -70,6 +91,7 @@ export function SpaceChart({points, peak, isDark, reducedMotion, ariaLabel}: Spa
     const tooltipText = isDark ? '#f0f2f6' : '#141d26'
     const areaTop = isDark ? 'rgba(100, 237, 193, 0.18)' : 'rgba(4, 126, 100, 0.14)'
     const areaBottom = isDark ? 'rgba(100, 237, 193, 0.01)' : 'rgba(4, 126, 100, 0.01)'
+    const bandColor = isDark ? 'rgba(132, 174, 255, 0.14)' : 'rgba(39, 103, 186, 0.11)'
 
     const yDecimals = chooseAxisDecimals(points)
     const lastMs = points.length > 0 ? points[points.length - 1][0] : 0
@@ -121,6 +143,19 @@ export function SpaceChart({points, peak, isDark, reducedMotion, ariaLabel}: Spa
       }
     }
 
+    if (scanIntervals.length > 0) {
+      seriesItem.markArea = {
+        silent: true,
+        itemStyle: {
+          color: bandColor,
+        },
+        data: scanIntervals.map((interval) => [
+          {xAxis: interval.startMs},
+          {xAxis: Math.max(interval.endMs, interval.startMs + (subSecondOnly ? 1 : 120))},
+        ]),
+      }
+    }
+
     const xAxis: Record<string, unknown> = {
       type: 'value',
       min: 0,
@@ -129,6 +164,7 @@ export function SpaceChart({points, peak, isDark, reducedMotion, ariaLabel}: Spa
       axisLabel: {
         color: textMuted,
         fontSize: 11,
+        hideOverlap: true,
         formatter: (val: number) =>
           subSecondOnly ? `${Math.round(val)} ms` : formatElapsedMs(val),
       },
@@ -138,7 +174,7 @@ export function SpaceChart({points, peak, isDark, reducedMotion, ariaLabel}: Spa
       xAxis.minInterval = 1000
     }
     if (peak && lastMs > 0) {
-      xAxis.max = lastMs
+      xAxis.max = subSecondOnly ? lastMs : Math.ceil(lastMs / 1000) * 1000
     }
 
     const option: EChartsCoreOption = {
@@ -191,7 +227,7 @@ export function SpaceChart({points, peak, isDark, reducedMotion, ariaLabel}: Spa
     }
 
     instance.setOption(option, {notMerge: true})
-  }, [points, peak, isDark, reducedMotion])
+  }, [points, peak, scanIntervals, isDark, reducedMotion])
 
   return <div ref={containerRef} className="h-56 w-full" role="img" aria-label={ariaLabel} />
 }

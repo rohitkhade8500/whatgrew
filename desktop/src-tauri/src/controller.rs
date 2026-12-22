@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -5,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use whatgrew::{
-    parse_record_seconds, serialize_session_result, CancelToken, Cancellation, CoreError,
-    DriveLetter, RawSample, SampleObserver, SessionResult, StopSignal, StopToken,
+    parse_record_seconds, serialize_session_document, CancelToken, Cancellation, CoreError,
+    DriveLetter, RawSample, SampleObserver, ScanStatusObserver, SessionDocument, StopSignal,
+    StopToken,
 };
 
 const SHUTDOWN_POLL_SLICE: Duration = Duration::from_millis(10);
@@ -27,10 +29,18 @@ pub struct SampleEventPayload {
     pub available_bytes: Option<String>,
 }
 
+/// Payload streamed on each `recording-scan-status` event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ScanStatusEventPayload {
+    pub active: bool,
+    pub finishing: bool,
+}
+
 /// Events emitted by `RecordingController`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ControllerEvent {
     Sample(SampleEventPayload),
+    ScanStatus(ScanStatusEventPayload),
     Finished(String),
     Failed(&'static str),
 }
@@ -40,10 +50,12 @@ pub type RecorderFn = Arc<
     dyn Fn(
             DriveLetter,
             u64,
+            &[PathBuf],
             &dyn Cancellation,
             &dyn StopSignal,
             &mut dyn SampleObserver,
-        ) -> Result<SessionResult, CoreError>
+            &mut dyn ScanStatusObserver,
+        ) -> Result<SessionDocument, CoreError>
         + Send
         + Sync,
 >;
@@ -95,7 +107,13 @@ impl RecordingController {
             .unwrap_or(RecorderState::Failed)
     }
 
-    pub fn start<F>(&self, drive_raw: &str, seconds_raw: &str, emit: F) -> Result<(), &'static str>
+    pub fn start<F>(
+        &self,
+        drive_raw: &str,
+        seconds_raw: &str,
+        folder_paths: Vec<PathBuf>,
+        emit: F,
+    ) -> Result<(), &'static str>
     where
         F: FnMut(ControllerEvent) + Send + 'static,
     {
@@ -130,13 +148,26 @@ impl RecordingController {
         let spawned = thread::Builder::new()
             .name("whatgrew-desktop-recorder".to_string())
             .spawn(move || {
-                let mut observer = EmitObserver {
+                let mut sample_observer = EmitObserver {
+                    cancelled: Arc::clone(&thread_cancelled),
+                    emit_lock: Arc::clone(&emit_lock),
+                    emit: Arc::clone(&emit_cell),
+                };
+                let mut scan_observer = EmitScanObserver {
                     cancelled: Arc::clone(&thread_cancelled),
                     emit_lock: Arc::clone(&emit_lock),
                     emit: Arc::clone(&emit_cell),
                 };
 
-                let outcome = recorder(drive, seconds, &thread_cancel, &thread_stop, &mut observer);
+                let outcome = recorder(
+                    drive,
+                    seconds,
+                    &folder_paths,
+                    &thread_cancel,
+                    &thread_stop,
+                    &mut sample_observer,
+                    &mut scan_observer,
+                );
 
                 // Linearize terminal state transition and terminal event emission with cancel().
                 let Ok(_emit_guard) = emit_lock.lock() else {
@@ -161,9 +192,9 @@ impl RecordingController {
                     }
                     guard.active = None;
                     match outcome {
-                        Ok(result) => {
+                        Ok(doc) => {
                             guard.state = RecorderState::Finished;
-                            Some(ControllerEvent::Finished(serialize_session_result(&result)))
+                            Some(ControllerEvent::Finished(serialize_session_document(&doc)))
                         }
                         Err(CoreError::Cancelled) => {
                             guard.state = RecorderState::Idle;
@@ -280,6 +311,29 @@ impl<F: FnMut(ControllerEvent)> SampleObserver for EmitObserver<F> {
     }
 }
 
+struct EmitScanObserver<F> {
+    cancelled: Arc<AtomicBool>,
+    emit_lock: Arc<Mutex<()>>,
+    emit: Arc<Mutex<F>>,
+}
+
+impl<F: FnMut(ControllerEvent)> ScanStatusObserver for EmitScanObserver<F> {
+    fn on_scan_state(&mut self, active: bool, finishing: bool) {
+        let Ok(_emit_guard) = self.emit_lock.lock() else {
+            return;
+        };
+        if self.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(mut sink) = self.emit.lock() {
+            sink(ControllerEvent::ScanStatus(ScanStatusEventPayload {
+                active,
+                finishing,
+            }));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
@@ -287,42 +341,44 @@ mod tests {
 
     use super::*;
 
-    fn sample_session() -> SessionResult {
-        compute_session(SessionInput {
-            version: SCHEMA_VERSION,
-            samples: vec![
-                RawSample {
-                    elapsed_ms: 0,
-                    available_bytes: Some(100),
-                },
-                RawSample {
-                    elapsed_ms: 1_000,
-                    available_bytes: Some(80),
-                },
-            ],
-        })
-        .expect("valid test session")
+    fn sample_doc() -> SessionDocument {
+        SessionDocument::V1(
+            compute_session(SessionInput {
+                version: SCHEMA_VERSION,
+                samples: vec![
+                    RawSample {
+                        elapsed_ms: 0,
+                        available_bytes: Some(100),
+                    },
+                    RawSample {
+                        elapsed_ms: 1_000,
+                        available_bytes: Some(80),
+                    },
+                ],
+            })
+            .expect("valid test session"),
+        )
     }
 
     #[test]
     fn invalid_drive_and_duration_are_rejected_without_starting() {
         let called = Arc::new(AtomicBool::new(false));
         let called_clone = Arc::clone(&called);
-        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _| {
             called_clone.store(true, Ordering::SeqCst);
-            Ok(sample_session())
+            Ok(sample_doc())
         }));
 
         assert_eq!(
-            controller.start(r"C:\", "15", |_| {}),
+            controller.start(r"C:\", "15", vec![], |_| {}),
             Err(CoreError::InvalidDrive.message())
         );
         assert_eq!(
-            controller.start("C:", "0", |_| {}),
+            controller.start("C:", "0", vec![], |_| {}),
             Err(CoreError::InvalidDuration.message())
         );
         assert_eq!(
-            controller.start("C:", "301", |_| {}),
+            controller.start("C:", "301", vec![], |_| {}),
             Err(CoreError::InvalidDuration.message())
         );
         assert_eq!(controller.state(), RecorderState::Idle);
@@ -334,17 +390,17 @@ mod tests {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
-        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _| {
             let _ = entered_tx.send(());
             if let Ok(rx) = release_rx.lock() {
                 let _ = rx.recv();
             }
-            Ok(sample_session())
+            Ok(sample_doc())
         }));
 
         let (done_tx, done_rx) = mpsc::channel();
         controller
-            .start("C:", "15", move |ev| {
+            .start("C:", "15", vec![], move |ev| {
                 if matches!(ev, ControllerEvent::Finished(_)) {
                     let _ = done_tx.send(());
                 }
@@ -354,7 +410,7 @@ mod tests {
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(controller.state(), RecorderState::Recording);
         assert_eq!(
-            controller.start("C:", "15", |_| {}),
+            controller.start("C:", "15", vec![], |_| {}),
             Err("A recording is already running")
         );
 
@@ -364,33 +420,37 @@ mod tests {
     }
 
     #[test]
-    fn stop_signals_token_and_emits_samples_and_finished() {
+    fn stop_signals_token_and_emits_samples_scan_status_and_finished() {
         let (entered_tx, entered_rx) = mpsc::channel();
-        let controller = RecordingController::new(Arc::new(move |_, _, _, stop, observer| {
-            let first = RawSample {
-                elapsed_ms: 0,
-                available_bytes: Some(100),
-            };
-            observer.on_sample(&first);
-            let _ = entered_tx.send(());
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while !stop.is_stop_requested() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            assert!(stop.is_stop_requested());
-            let second = RawSample {
-                elapsed_ms: 1_000,
-                available_bytes: Some(80),
-            };
-            observer.on_sample(&second);
-            Ok(sample_session())
-        }));
+        let controller =
+            RecordingController::new(Arc::new(move |_, _, _, _, stop, observer, scan| {
+                let first = RawSample {
+                    elapsed_ms: 0,
+                    available_bytes: Some(100),
+                };
+                observer.on_sample(&first);
+                scan.on_scan_state(true, false);
+                let _ = entered_tx.send(());
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !stop.is_stop_requested() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                assert!(stop.is_stop_requested());
+                scan.on_scan_state(true, true);
+                let second = RawSample {
+                    elapsed_ms: 1_000,
+                    available_bytes: Some(80),
+                };
+                observer.on_sample(&second);
+                scan.on_scan_state(false, false);
+                Ok(sample_doc())
+            }));
 
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_clone = Arc::clone(&events);
         let (done_tx, done_rx) = mpsc::channel();
         controller
-            .start("C:", "15", move |ev| {
+            .start("C:", "15", vec![], move |ev| {
                 let is_done = matches!(ev, ControllerEvent::Finished(_));
                 events_clone.lock().unwrap().push(ev);
                 if is_done {
@@ -405,10 +465,31 @@ mod tests {
         assert_eq!(controller.state(), RecorderState::Finished);
 
         let recorded = events.lock().unwrap();
-        assert_eq!(recorded.len(), 3);
+        assert_eq!(recorded.len(), 6);
         assert!(matches!(recorded[0], ControllerEvent::Sample(_)));
-        assert!(matches!(recorded[1], ControllerEvent::Sample(_)));
-        assert!(matches!(recorded[2], ControllerEvent::Finished(_)));
+        assert!(matches!(
+            recorded[1],
+            ControllerEvent::ScanStatus(ScanStatusEventPayload {
+                active: true,
+                finishing: false
+            })
+        ));
+        assert!(matches!(
+            recorded[2],
+            ControllerEvent::ScanStatus(ScanStatusEventPayload {
+                active: true,
+                finishing: true
+            })
+        ));
+        assert!(matches!(recorded[3], ControllerEvent::Sample(_)));
+        assert!(matches!(
+            recorded[4],
+            ControllerEvent::ScanStatus(ScanStatusEventPayload {
+                active: false,
+                finishing: false
+            })
+        ));
+        assert!(matches!(recorded[5], ControllerEvent::Finished(_)));
     }
 
     #[test]
@@ -417,29 +498,30 @@ mod tests {
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
         let (exited_tx, exited_rx) = mpsc::channel();
-        let controller = RecordingController::new(Arc::new(move |_, _, cancel, _, observer| {
-            observer.on_sample(&RawSample {
-                elapsed_ms: 0,
-                available_bytes: Some(100),
-            });
-            let _ = entered_tx.send(());
-            if let Ok(rx) = release_rx.lock() {
-                let _ = rx.recv();
-            }
-            assert!(cancel.is_cancelled());
-            // Attempt to emit a sample and return a finished session after cancel().
-            observer.on_sample(&RawSample {
-                elapsed_ms: 1_000,
-                available_bytes: Some(90),
-            });
-            let _ = exited_tx.send(());
-            Ok(sample_session())
-        }));
+        let controller =
+            RecordingController::new(Arc::new(move |_, _, _, cancel, _, observer, scan| {
+                observer.on_sample(&RawSample {
+                    elapsed_ms: 0,
+                    available_bytes: Some(100),
+                });
+                let _ = entered_tx.send(());
+                if let Ok(rx) = release_rx.lock() {
+                    let _ = rx.recv();
+                }
+                assert!(cancel.is_cancelled());
+                observer.on_sample(&RawSample {
+                    elapsed_ms: 1_000,
+                    available_bytes: Some(90),
+                });
+                scan.on_scan_state(true, true);
+                let _ = exited_tx.send(());
+                Ok(sample_doc())
+            }));
 
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_clone = Arc::clone(&events);
         controller
-            .start("C:", "15", move |ev| {
+            .start("C:", "15", vec![], move |ev| {
                 events_clone.lock().unwrap().push(ev);
             })
             .unwrap();
@@ -461,13 +543,13 @@ mod tests {
 
     #[test]
     fn failure_path_sets_failed_state_and_emits_static_message() {
-        let controller = RecordingController::new(Arc::new(|_, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(|_, _, _, _, _, _, _| {
             Err(CoreError::BaselineUnavailable)
         }));
 
         let (done_tx, done_rx) = mpsc::channel();
         controller
-            .start("C:", "15", move |ev| {
+            .start("C:", "15", vec![], move |ev| {
                 let _ = done_tx.send(ev);
             })
             .unwrap();
@@ -479,10 +561,9 @@ mod tests {
         );
         assert_eq!(controller.state(), RecorderState::Failed);
 
-        // Restart is allowed after failure.
         let (done_tx2, done_rx2) = mpsc::channel();
         controller
-            .start("C:", "15", move |ev| {
+            .start("C:", "15", vec![], move |ev| {
                 let _ = done_tx2.send(ev);
             })
             .unwrap();
@@ -495,7 +576,7 @@ mod tests {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
-        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _| {
             let _ = entered_tx.send(());
             if let Ok(rx) = release_rx.lock() {
                 let _ = rx.recv();
@@ -503,7 +584,7 @@ mod tests {
             Err(CoreError::Cancelled)
         }));
 
-        controller.start("C:", "15", |_| {}).unwrap();
+        controller.start("C:", "15", vec![], |_| {}).unwrap();
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
         let started = Instant::now();

@@ -1,12 +1,13 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
-import {readSession, type SessionView} from './session.mjs'
+import {readSession, type FolderView, type SessionView} from './session.mjs'
 import {
   buildChartPoints,
   classifyStillUsed,
   formatElapsedMs,
   formatReturned,
+  formatSignedUsageGb,
   formatUsageGb,
   validateDurationInput,
 } from './format.mjs'
@@ -19,12 +20,23 @@ interface SampleEvent {
   available_bytes: string | null
 }
 
+interface ScanStatusEvent {
+  active: boolean
+  finishing: boolean
+}
+
+interface PickedFolder {
+  id: number
+  label: string
+}
+
 interface LiveTimelinePoint {
   ms: number
   change: bigint | null
 }
 
 const INVALID_SESSION_MESSAGE = 'This session file is not valid'
+const MAX_FOLDERS = 8
 const CANONICAL_U64_RE = /^(0|[1-9][0-9]*)$/
 const U64_MAX = (1n << 64n) - 1n
 
@@ -71,13 +83,48 @@ function AppMark() {
 }
 
 function buildSessionInputJson(view: SessionView): string {
-  return JSON.stringify({
-    version: 1,
-    samples: view.timeline.map((point) => ({
-      elapsed_ms: point.ms,
-      available_bytes: point.available === null ? null : point.available.toString(),
-    })),
-  })
+  const samples = view.timeline.map((point) => ({
+    elapsed_ms: point.ms,
+    available_bytes: point.available === null ? null : point.available.toString(),
+  }))
+  if (view.version === 2) {
+    return JSON.stringify({
+      version: 2,
+      samples,
+      folders: view.folders.map((folder) => ({
+        label: folder.label,
+        observations: folder.observations.map((obs) => ({
+          started_ms: obs.startedMs,
+          finished_ms: obs.finishedMs,
+          bytes: obs.bytes === null ? null : obs.bytes.toString(),
+          files: obs.files,
+          unreadable_dirs: obs.unreadableDirs,
+          cloud_only_files: obs.cloudOnlyFiles,
+          complete: obs.complete,
+        })),
+      })),
+    })
+  }
+  return JSON.stringify({version: 1, samples})
+}
+
+function formatFolderNote(folder: FolderView): string {
+  const parts: string[] = []
+  if (folder.incomplete) {
+    if (folder.unreadableDirs > 0) {
+      parts.push(
+        `Incomplete (${folder.unreadableDirs} unreadable ${
+          folder.unreadableDirs === 1 ? 'dir' : 'dirs'
+        })`
+      )
+    } else {
+      parts.push('Incomplete scan')
+    }
+  }
+  if (folder.cloudOnlyFiles > 0) {
+    parts.push(`${folder.cloudOnlyFiles} cloud-only excluded`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Complete'
 }
 
 export function App() {
@@ -88,6 +135,7 @@ export function App() {
   const [drives, setDrives] = useState<string[]>([])
   const [selectedDrive, setSelectedDrive] = useState<string>('')
   const [durationInput, setDurationInput] = useState<string>('15')
+  const [watchedFolders, setWatchedFolders] = useState<PickedFolder[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -95,8 +143,11 @@ export function App() {
   const [targetSeconds, setTargetSeconds] = useState<number>(15)
   const [livePoints, setLivePoints] = useState<LiveTimelinePoint[]>([])
   const [liveElapsedMs, setLiveElapsedMs] = useState<number>(0)
+  const [scanActive, setScanActive] = useState<boolean>(false)
+  const [scanFinishing, setScanFinishing] = useState<boolean>(false)
   const [stopping, setStopping] = useState<boolean>(false)
   const [saving, setSaving] = useState<boolean>(false)
+  const [hasFoldersInRun, setHasFoldersInRun] = useState<boolean>(false)
 
   const [resultView, setResultView] = useState<SessionView | null>(null)
 
@@ -145,7 +196,11 @@ export function App() {
       const unlistenSample = await listen<SampleEvent>('recording-sample', (event) => {
         if (!isRecordingRef.current) return
         const payload = event.payload
-        if (!payload || typeof payload.elapsed_ms !== 'number' || !Number.isSafeInteger(payload.elapsed_ms)) {
+        if (
+          !payload ||
+          typeof payload.elapsed_ms !== 'number' ||
+          !Number.isSafeInteger(payload.elapsed_ms)
+        ) {
           return
         }
         const avail = parseEventBytes(payload.available_bytes)
@@ -158,10 +213,22 @@ export function App() {
         setLivePoints((prev) => [...prev, {ms: payload.elapsed_ms, change}])
       })
 
+      const unlistenScan = await listen<ScanStatusEvent>('recording-scan-status', (event) => {
+        if (!isRecordingRef.current) return
+        const payload = event.payload
+        if (!payload || typeof payload.active !== 'boolean' || typeof payload.finishing !== 'boolean') {
+          return
+        }
+        setScanActive(payload.active)
+        setScanFinishing(payload.finishing)
+      })
+
       const unlistenFinished = await listen<string>('recording-finished', (event) => {
         if (!isRecordingRef.current) return
         isRecordingRef.current = false
         setStopping(false)
+        setScanActive(false)
+        setScanFinishing(false)
         discardDialogRef.current?.close()
         loadValidatedSession(event.payload)
       })
@@ -170,19 +237,24 @@ export function App() {
         if (!isRecordingRef.current) return
         isRecordingRef.current = false
         setStopping(false)
+        setScanActive(false)
+        setScanFinishing(false)
         discardDialogRef.current?.close()
         setScreen('idle')
         setNotice(null)
-        setError(typeof event.payload === 'string' && event.payload ? event.payload : 'Recording failed')
+        setError(
+          typeof event.payload === 'string' && event.payload ? event.payload : 'Recording failed'
+        )
       })
 
       if (disposed) {
         unlistenSample()
+        unlistenScan()
         unlistenFinished()
         unlistenFailed()
         return
       }
-      unlisteners.push(unlistenSample, unlistenFinished, unlistenFailed)
+      unlisteners.push(unlistenSample, unlistenScan, unlistenFinished, unlistenFailed)
     }
 
     void setup()
@@ -193,6 +265,33 @@ export function App() {
       }
     }
   }, [loadValidatedSession])
+
+  const handleAddFolder = async () => {
+    setError(null)
+    setNotice(null)
+    if (!selectedDrive) {
+      setError('No local fixed drive selected')
+      return
+    }
+    try {
+      const added = await invoke<PickedFolder | null>('pick_folder', {drive: selectedDrive})
+      if (added) {
+        setWatchedFolders((prev) => [...prev, added])
+      }
+    } catch (err) {
+      setError(typeof err === 'string' && err ? err : 'Folder could not be read')
+    }
+  }
+
+  const handleRemoveFolder = async (id: number) => {
+    setError(null)
+    try {
+      await invoke('remove_folder', {id})
+      setWatchedFolders((prev) => prev.filter((folder) => folder.id !== id))
+    } catch {
+      setError('Folder could not be read')
+    }
+  }
 
   const handleStart = async () => {
     setError(null)
@@ -210,7 +309,10 @@ export function App() {
     liveBaselineRef.current = null
     setLivePoints([])
     setLiveElapsedMs(0)
+    setScanActive(false)
+    setScanFinishing(false)
     setStopping(false)
+    setHasFoldersInRun(watchedFolders.length > 0)
     setActiveDrive(selectedDrive)
     setTargetSeconds(seconds)
     isRecordingRef.current = true
@@ -249,6 +351,8 @@ export function App() {
     discardDialogRef.current?.close()
     isRecordingRef.current = false
     setStopping(false)
+    setScanActive(false)
+    setScanFinishing(false)
     try {
       await invoke('cancel_recording')
     } catch {
@@ -314,6 +418,15 @@ export function App() {
     [resultView]
   )
 
+  const recordingStatusText =
+    stopping || scanFinishing
+      ? hasFoldersInRun || scanFinishing
+        ? 'Finishing folder scan…'
+        : 'Taking final reading…'
+      : scanActive
+        ? 'Measuring folders…'
+        : 'Live updates'
+
   return (
     <div className="min-h-screen flex flex-col">
       <header
@@ -340,7 +453,7 @@ export function App() {
         {error && (
           <div
             role="alert"
-            className="mb-6 rounded-lg border px-4 py-3 text-sm"
+            className="mb-5 rounded-lg border px-4 py-3 text-sm"
             style={{
               backgroundColor: 'var(--danger-bg)',
               borderColor: 'var(--danger)',
@@ -355,7 +468,7 @@ export function App() {
           <div
             role="status"
             aria-live="polite"
-            className="mb-6 rounded-lg border px-4 py-3 text-sm"
+            className="mb-5 rounded-lg border px-4 py-3 text-sm"
             style={{
               backgroundColor: 'var(--accent-tint)',
               borderColor: 'var(--border)',
@@ -367,11 +480,10 @@ export function App() {
         )}
 
         {screen === 'idle' && (
-          <section className="max-w-lg mx-auto py-8">
+          <section className="max-w-lg mx-auto py-6">
             <h1 className="text-2xl font-semibold tracking-tight">Record disk space change</h1>
             <p className="mt-2 text-sm" style={{color: 'var(--muted)'}}>
-              Reads available space on one local fixed drive. Read-only, no file scanning, no network
-              requests.
+              Reads available space on one local fixed drive. Read-only, no network requests.
             </p>
 
             <div
@@ -431,6 +543,51 @@ export function App() {
                 </p>
               </div>
 
+              <div className="pt-2 border-t" style={{borderColor: 'var(--border)'}}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium">Watch folders (optional)</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddFolder()}
+                    disabled={drives.length === 0 || watchedFolders.length >= MAX_FOLDERS}
+                    className="rounded-lg border px-3 py-1.5 text-xs font-medium disabled:opacity-45 cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--panel-alt)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text)',
+                    }}
+                  >
+                    Add folder
+                  </button>
+                </div>
+                {watchedFolders.length > 0 ? (
+                  <ul className="mt-2.5 space-y-1.5">
+                    {watchedFolders.map((folder) => (
+                      <li
+                        key={folder.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+                        style={{backgroundColor: 'var(--bg)', borderColor: 'var(--border)'}}
+                      >
+                        <span className="truncate font-medium">{folder.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveFolder(folder.id)}
+                          aria-label={`Remove ${folder.label}`}
+                          className="shrink-0 underline underline-offset-2 cursor-pointer"
+                          style={{color: 'var(--muted)'}}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1.5 text-xs" style={{color: 'var(--dim)'}}>
+                    Only folder names are shown and saved. No full paths leave the backend.
+                  </p>
+                )}
+              </div>
+
               <div className="pt-2 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -480,7 +637,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={openDiscardConfirm}
-                  disabled={stopping}
+                  disabled={stopping && !hasFoldersInRun}
                   className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-45 cursor-pointer"
                   style={{
                     backgroundColor: 'var(--panel-alt)',
@@ -506,15 +663,15 @@ export function App() {
             </div>
 
             <div
-              className="rounded-xl border p-5"
+              className="rounded-xl border p-4"
               style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
             >
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="text-sm font-medium" style={{color: 'var(--muted)'}}>
                   Change from start (GB)
                 </h2>
-                <span className="text-xs" style={{color: 'var(--dim)'}}>
-                  {stopping ? 'Taking final reading…' : 'Live updates'}
+                <span className="text-xs" aria-live="polite" style={{color: 'var(--dim)'}}>
+                  {recordingStatusText}
                 </span>
               </div>
               <SpaceChart
@@ -633,22 +790,85 @@ export function App() {
               className="rounded-xl border p-4"
               style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
             >
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="text-sm font-medium" style={{color: 'var(--muted)'}}>
                   Change from start (GB)
                 </h2>
                 <span className="text-xs" style={{color: 'var(--dim)'}}>
-                  Decimal GB (1 GB = 1,000,000,000 bytes)
+                  {resultView.scanIntervals.length > 0
+                    ? 'Shaded bands show folder scan intervals'
+                    : 'Decimal GB (1 GB = 1,000,000,000 bytes)'}
                 </span>
               </div>
               <SpaceChart
                 points={resultChartPoints}
                 peak={{ms: resultView.peakAtMs, bytes: resultView.peak}}
+                scanIntervals={resultView.scanIntervals}
                 isDark={isDark}
                 reducedMotion={reducedMotion}
                 ariaLabel="Session chart showing disk space change from baseline in decimal gigabytes"
               />
             </div>
+
+            {resultView.version === 2 && resultView.folders.length > 0 && (
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{backgroundColor: 'var(--panel)', borderColor: 'var(--border)'}}
+              >
+                <div className="px-4 py-3 border-b" style={{borderColor: 'var(--border)'}}>
+                  <h2 className="text-sm font-medium">What grew</h2>
+                </div>
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr
+                      className="text-left text-xs border-b"
+                      style={{color: 'var(--muted)', borderColor: 'var(--border)'}}
+                    >
+                      <th className="py-2 px-4 font-medium">Folder</th>
+                      <th className="py-2 px-4 font-medium text-right">Change at low point</th>
+                      <th className="py-2 px-4 font-medium text-right">Change at finish</th>
+                      <th className="py-2 px-4 font-medium">Coverage</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {resultView.folders.map((folder, index) => (
+                      <tr
+                        key={`${folder.label}-${index}`}
+                        className="border-b"
+                        style={{borderColor: 'var(--border)'}}
+                      >
+                        <td className="py-2.5 px-4 font-medium">{folder.label}</td>
+                        <td className="py-2.5 px-4 text-right font-mono-num">
+                          {formatSignedUsageGb(folder.peakChange)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono-num">
+                          {formatSignedUsageGb(folder.finalChange)}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs" style={{color: 'var(--muted)'}}>
+                          {formatFolderNote(folder)}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td className="py-2.5 px-4 font-medium">Outside watched folders</td>
+                      <td className="py-2.5 px-4 text-right font-mono-num" style={{color: 'var(--dim)'}}>
+                        —
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono-num">
+                        {formatSignedUsageGb(resultView.unexplainedFinal)}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs" style={{color: 'var(--dim)'}}>
+                        Volume change minus watched folder totals
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p className="px-4 py-2.5 text-xs border-t" style={{color: 'var(--dim)', borderColor: 'var(--border)'}}>
+                  Logical file sizes (hard links may be counted more than once) across each scan
+                  interval, not one instant. Cloud-only files are excluded.
+                </p>
+              </div>
+            )}
 
             <p className="text-xs" style={{color: 'var(--dim)'}}>
               A shorter spike could have happened between samples.

@@ -111,6 +111,22 @@ export function formatReturned(returnedBytes) {
 }
 
 /**
+ * Formats a signed byte change with an explicit "+" prefix for positive growth.
+ */
+export function formatSignedUsageGb(bytes) {
+  if (bytes === null) {
+    return 'Unknown'
+  }
+  if (typeof bytes !== 'bigint') {
+    throw new TypeError('Signed bytes must be a bigint or null')
+  }
+  if (bytes > 0n) {
+    return `+${formatUsageGb(bytes)}`
+  }
+  return formatUsageGb(bytes)
+}
+
+/**
  * Converts a session timeline into ECharts [elapsed_ms, change_gb | null] pairs.
  */
 export function buildChartPoints(timeline) {

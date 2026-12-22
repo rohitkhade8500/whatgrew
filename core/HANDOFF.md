@@ -10,7 +10,7 @@ Scope for this pass: `core/`, `tools/`, `contracts/README.md`, plus the authoriz
 - [x] Step 1 · Contract v2 in `contracts/README.md` and measurement limits in `docs/session-contract.md`
 - [x] Step 2 · Core scanner, v2 replay/measure/JSON codec, scheduler, CLI `--folder`, and tests
 - [x] Step 3 · Desktop reader (`session.mjs`) v2 support and tests
-- [ ] Step 4 · Desktop UI (folder picker, scan status, "What grew" table, scan bands, light/dark screenshots)
+- [x] Step 4 · Desktop UI (folder picker, scan status, "What grew" table, scan bands, light/dark screenshots)
 - [ ] Step 5 · Windows checks, live CLI `--folder` run, and live UI automation
 - [ ] Step 6 · Final M3 handoff in `core/HANDOFF.md`
 
