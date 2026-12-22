@@ -13,7 +13,7 @@ Pick a local fixed drive, set a duration (1 to 300 seconds), and optionally add 
 - **Still used** — net change at finish (shown as **More free at finish** when free space ends higher than it started).
 - **What grew** — per-folder change near the peak and at finish, plus **Outside watched folders** for the difference between the volume change and watched folder totals.
 
-The screenshot above comes from a real 90-second Windows recording saved in [docs/demo/demo-session.json](docs/demo/demo-session.json) while running `cargo build --release` on `core/` and deleting `release\build` midway through.
+A real 2:36 recording (158 readings) of a from-scratch debug build of the WhatGrew desktop app ([docs/demo/demo-session.json](docs/demo/demo-session.json)). The build used **2.43 GB** at its peak (at `1:59`); deleting its intermediate files (`debug\build` and `debug\incremental`; `debug\deps` was not created by this Cargo version) returned **1.97 GB**; **0.46 GB** stayed behind — **+0.43 GB** in `wg-demo-target` (**+2.70 GB** logical change at the low point) and **+0.02 GB** outside watched folders from minor background activity, with 1 of 22 mid-build scans marked incomplete when a transient directory changed.
 
 <p>
   <img src="docs/screenshots/idle.png" alt="WhatGrew idle screen with drive, duration, and watched folder picker" width="48%" />
@@ -98,6 +98,10 @@ Full schema rules are in [contracts/README.md](contracts/README.md) and measurem
 WhatGrew follows your operating system light or dark theme automatically.
 
 ![WhatGrew session result in light theme](docs/screenshots/result-light.png)
+
+## Earlier prototype
+
+For historical UI exploration only, see the [design prototype (simulated data)](preview/README.md). It is not the real app and contains no real measurements.
 
 ## License
 
