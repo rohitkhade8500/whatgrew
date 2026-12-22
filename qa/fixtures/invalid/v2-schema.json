@@ -1,0 +1,134 @@
+[
+  {
+    "id": "v2-version-3",
+    "reason": "version.invalid",
+    "why": "Unsupported version 3 with folders present",
+    "text": "{\"version\":3,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-version-3-no-folders",
+    "reason": "version.invalid",
+    "why": "Unsupported version 3 without folders",
+    "text": "{\"version\":3,\"samples\":[@S0@,@S1@]}"
+  },
+  {
+    "id": "v2-version-2-fraction",
+    "reason": "version.invalid",
+    "why": "Version 2.0 is not the integer token 2",
+    "text": "{\"version\":2.0,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-version-1-with-folders",
+    "reason": "schema.unknown_field",
+    "why": "v1 input rejects the v2-only folders field",
+    "text": "{\"version\":1,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-missing-samples",
+    "reason": "schema.missing_field",
+    "why": "Version 2 missing samples",
+    "text": "{\"version\":2,\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-unknown-top-level",
+    "reason": "schema.unknown_field",
+    "why": "Unknown top-level field in v2 input",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"extra\":1}"
+  },
+  {
+    "id": "v2-duplicate-folders-field",
+    "reason": "schema.duplicate_field",
+    "why": "Duplicate top-level folders key",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"folders\":[{\"label\":\"b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-folders-not-array",
+    "reason": "folders.not_array",
+    "why": "folders must be an array",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":{}}"
+  },
+  {
+    "id": "v2-folders-null",
+    "reason": "folders.not_array",
+    "why": "folders cannot be null",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":null}"
+  },
+  {
+    "id": "v2-folders-0",
+    "reason": "folders.count_low",
+    "why": "v2 requires at least 1 folder",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[]}"
+  },
+  {
+    "id": "v2-folders-9",
+    "reason": "folders.count_high",
+    "why": "v2 allows at most 8 folders",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"f1\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f2\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f3\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f4\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f5\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f6\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f7\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f8\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"f9\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"10\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-folder-not-object",
+    "reason": "folder.not_object",
+    "why": "Each folder entry must be an object",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[\"cache\"]}"
+  },
+  {
+    "id": "v2-folder-missing-label",
+    "reason": "folder.missing_field",
+    "why": "Folder object missing label",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-folder-missing-observations",
+    "reason": "folder.missing_field",
+    "why": "Folder object missing observations",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\"}]}"
+  },
+  {
+    "id": "v2-folder-unknown-field",
+    "reason": "folder.unknown_field",
+    "why": "Extra field on folder object",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"path\":\"x\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-folder-duplicate-field",
+    "reason": "folder.duplicate_field",
+    "why": "Duplicate label field on folder object",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"label\":\"b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-observations-not-array",
+    "reason": "observations.not_array",
+    "why": "observations must be an array",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":{}}]}"
+  },
+  {
+    "id": "v2-observations-empty",
+    "reason": "observations.count_low",
+    "why": "Folder requires at least 1 observation",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[]}]}"
+  },
+  {
+    "id": "v2-obs-not-object",
+    "reason": "observation.not_object",
+    "why": "Observation must be an object",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[null]}]}"
+  },
+  {
+    "id": "v2-obs-missing-field",
+    "reason": "observation.missing_field",
+    "why": "Observation missing cloud_only_files",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-unknown-field",
+    "reason": "observation.unknown_field",
+    "why": "Extra field on observation object",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true,\"duration_ms\":10}]}]}"
+  },
+  {
+    "id": "v2-obs-duplicate-field",
+    "reason": "observation.duplicate_field",
+    "why": "Duplicate complete field on observation object",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true,\"complete\":true}]}]}"
+  }
+]

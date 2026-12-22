@@ -1,0 +1,317 @@
+[
+  {
+    "id": "v2-peak-midpoint-closest",
+    "version": 2,
+    "title": "peak_change picks observation by closest midpoint, not closest endpoint or latest",
+    "derivation": "Volume: peak_at_ms=5000 (2*p=10000), net=20. obs0=[0,4800] sum=4800 dist=5200 (even though finished_ms is 200 ms from peak); obs1=[4850,5250] sum=10100 dist=100 (closest midpoint); obs2=[9000,9100] sum=18100 dist=8100. peak_change=150-100=50, final_change=120-100=20, unexplained=20-20=0.",
+    "samples": [[0, "100"], [5000, "50"], [10000, "80"]],
+    "folders": [
+      {
+        "label": "scan",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 4800, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 4850, "finished_ms": 5250, "bytes": "150", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 9000, "finished_ms": 9100, "bytes": "120", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "50",
+      "peak_at_ms": 5000,
+      "net_bytes": "20",
+      "returned_bytes": "30",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "50", "final_change_bytes": "20" }
+      ],
+      "unexplained_final_bytes": "0"
+    }
+  },
+  {
+    "id": "v2-peak-midpoint-tie",
+    "version": 2,
+    "title": "Exact midpoint tie between two observations: earlier observation wins",
+    "derivation": "Volume: peak_at_ms=5000 (2*p=10000), net=10. obs0=[2000,4000] sum=6000 dist=4000 (wins tie); obs1=[6000,8000] sum=14000 dist=4000; obs2=[9000,11000] sum=20000 dist=10000. peak_change=100-100=0, final_change=110-100=10, unexplained=10-10=0.",
+    "samples": [[0, "100"], [5000, "40"], [10000, "90"]],
+    "folders": [
+      {
+        "label": "tied",
+        "observations": [
+          { "started_ms": 2000, "finished_ms": 4000, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 6000, "finished_ms": 8000, "bytes": "160", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 9000, "finished_ms": 11000, "bytes": "110", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "60",
+      "peak_at_ms": 5000,
+      "net_bytes": "10",
+      "returned_bytes": "50",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "10" }
+      ],
+      "unexplained_final_bytes": "0"
+    }
+  },
+  {
+    "id": "v2-peak-midpoint-tie-nonfirst",
+    "version": 2,
+    "title": "Exact midpoint tie between two middle observations: earlier middle wins",
+    "derivation": "Volume: peak_at_ms=5000 (2*p=10000), net=10. obs0=[0,100] dist=9900; obs1=[2000,4000] sum=6000 dist=4000 (earlier middle wins); obs2=[6000,8000] sum=14000 dist=4000; obs3=[9500,9600] dist=9100. peak_change=135-100=35, final_change=105-100=5, unexplained=10-5=5.",
+    "samples": [[0, "100"], [5000, "40"], [10000, "90"]],
+    "folders": [
+      {
+        "label": "tied-mid",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 100, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2000, "finished_ms": 4000, "bytes": "135", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 6000, "finished_ms": 8000, "bytes": "165", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 9500, "finished_ms": 9600, "bytes": "105", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "60",
+      "peak_at_ms": 5000,
+      "net_bytes": "10",
+      "returned_bytes": "50",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "35", "final_change_bytes": "5" }
+      ],
+      "unexplained_final_bytes": "5"
+    }
+  },
+  {
+    "id": "v2-peak-midpoint-half-ms",
+    "version": 2,
+    "title": "Half-millisecond midpoint wins over integer-rounded midpoint",
+    "derivation": "Volume: peak_at_ms=5000 (2*p=10000), net=10. obs0=[4000,4001] sum=8001 dist=1999 (midpoint 4000.5 wins; floor division gives 4000/dist 1000); obs1=[5999,6001] sum=12000 dist=2000 (midpoint 6000). peak_change=100-100=0, final_change=170-100=70, unexplained=10-70=-60.",
+    "samples": [[0, "100"], [5000, "50"], [10000, "90"]],
+    "folders": [
+      {
+        "label": "half",
+        "observations": [
+          { "started_ms": 4000, "finished_ms": 4001, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 5999, "finished_ms": 6001, "bytes": "170", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "50",
+      "peak_at_ms": 5000,
+      "net_bytes": "10",
+      "returned_bytes": "40",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "70" }
+      ],
+      "unexplained_final_bytes": "-60"
+    }
+  },
+  {
+    "id": "v2-peak-midpoint-large-ms",
+    "version": 2,
+    "title": "Midpoint comparison near MAX_SAFE_INTEGER where started_ms + finished_ms exceeds 2^54",
+    "derivation": "Volume: peak_at_ms=9007199254740980 (2*p=18014398509481960), net=20. obs0=[9007199254740970,9007199254740979] sum=18014398509481949 dist=11 (wins); obs1=[9007199254740981,9007199254740991] sum=18014398509481972 dist=12. peak_change=0, final_change=40, unexplained=20-40=-20.",
+    "samples": [[0, "100"], [9007199254740980, "50"], [9007199254740991, "80"]],
+    "folders": [
+      {
+        "label": "wide-time",
+        "observations": [
+          { "started_ms": 9007199254740970, "finished_ms": 9007199254740979, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 9007199254740981, "finished_ms": 9007199254740991, "bytes": "140", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "50",
+      "peak_at_ms": 9007199254740980,
+      "net_bytes": "20",
+      "returned_bytes": "30",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "40" }
+      ],
+      "unexplained_final_bytes": "-20"
+    }
+  },
+  {
+    "id": "v2-peak-single-obs",
+    "version": 2,
+    "title": "Minimum 1 folder observation with started_ms equal to finished_ms",
+    "derivation": "Volume: A=100, L=80 at 1000, Z=80 -> peak=20, net=20, returned=0. solo has one complete observation (first=last) -> peak_change=0, final_change=0. unexplained=20-0=20.",
+    "samples": [[0, "100"], [1000, "80"]],
+    "folders": [
+      {
+        "label": "solo",
+        "observations": [
+          { "started_ms": 1000, "finished_ms": 1000, "bytes": "500", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "20",
+      "peak_at_ms": 1000,
+      "net_bytes": "20",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "0" }
+      ],
+      "unexplained_final_bytes": "20"
+    }
+  },
+  {
+    "id": "v2-obs-adjacent-no-gap",
+    "version": 2,
+    "title": "Adjacent observations where next started_ms equals previous finished_ms",
+    "derivation": "Volume: peak_at_ms=1000, net=10. obs0=[0,500], obs1=[500,1500] (midpoint 1000, dist 0, starts exactly at obs0.finished_ms), obs2=[1500,2000]. peak_change=140-100=40, final_change=105-100=5, unexplained=10-5=5.",
+    "samples": [[0, "100"], [1000, "60"], [2000, "90"]],
+    "folders": [
+      {
+        "label": "adjacent",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 500, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 500, "finished_ms": 1500, "bytes": "140", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1500, "finished_ms": 2000, "bytes": "105", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "40",
+      "peak_at_ms": 1000,
+      "net_bytes": "10",
+      "returned_bytes": "30",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "40", "final_change_bytes": "5" }
+      ],
+      "unexplained_final_bytes": "5"
+    }
+  },
+  {
+    "id": "v2-incomplete-first-obs",
+    "version": 2,
+    "title": "Incomplete first observation nulls that folder and unexplained_final_bytes; volume incomplete stays false",
+    "derivation": "Volume has no null samples -> incomplete=false, peak=30 at 1000, net=10, returned=20. broken has incomplete first obs -> peak_change=null, final_change=null. healthy is complete -> peak_change=35-20=15, final_change=25-20=5. unexplained=null because broken.final_change_bytes is null.",
+    "samples": [[0, "100"], [1000, "70"], [2000, "90"]],
+    "folders": [
+      {
+        "label": "broken",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 100, "bytes": null, "files": 3, "unreadable_dirs": 2, "cloud_only_files": 0, "complete": false },
+          { "started_ms": 900, "finished_ms": 1100, "bytes": "50", "files": 5, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2000, "finished_ms": 2100, "bytes": "60", "files": 6, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "healthy",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 100, "bytes": "20", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 900, "finished_ms": 1100, "bytes": "35", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2000, "finished_ms": 2100, "bytes": "25", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "30",
+      "peak_at_ms": 1000,
+      "net_bytes": "10",
+      "returned_bytes": "20",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": null, "final_change_bytes": null },
+        { "peak_change_bytes": "15", "final_change_bytes": "5" }
+      ],
+      "unexplained_final_bytes": null
+    }
+  },
+  {
+    "id": "v2-incomplete-last-obs",
+    "version": 2,
+    "title": "Incomplete last observation keeps peak_change but nulls final_change and unexplained_final_bytes",
+    "derivation": "Volume: incomplete=false, peak=30 at 1000, net=10, returned=20. tail-gap: obs0=100 complete, obs1=125 complete (midpoint 1000, dist 0), obs2 incomplete -> peak_change=125-100=25, final_change=null, unexplained=null.",
+    "samples": [[0, "100"], [1000, "70"], [2000, "90"]],
+    "folders": [
+      {
+        "label": "tail-gap",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 100, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 900, "finished_ms": 1100, "bytes": "125", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1900, "finished_ms": 2100, "bytes": null, "files": 2, "unreadable_dirs": 1, "cloud_only_files": 0, "complete": false }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "30",
+      "peak_at_ms": 1000,
+      "net_bytes": "10",
+      "returned_bytes": "20",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "25", "final_change_bytes": null }
+      ],
+      "unexplained_final_bytes": null
+    }
+  },
+  {
+    "id": "v2-incomplete-middle-obs",
+    "version": 2,
+    "title": "Incomplete middle observation centered on peak_at_ms is skipped by peak rule",
+    "derivation": "Volume: incomplete=false, peak=50 at 5000 (2*p=10000), net=20, returned=30. obs0=[0,1000] dist=9000; obs1=[4900,5100] dist=0 incomplete (skipped); obs2=[6000,7000] sum=13000 dist=3000 complete (chosen); obs3=[9000,10000] dist=9000. peak_change=130-100=30, final_change=115-100=15, unexplained=20-15=5.",
+    "samples": [[0, "100"], [5000, "50"], [10000, "80"]],
+    "folders": [
+      {
+        "label": "mid-gap",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 1000, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 4900, "finished_ms": 5100, "bytes": null, "files": 4, "unreadable_dirs": 1, "cloud_only_files": 0, "complete": false },
+          { "started_ms": 6000, "finished_ms": 7000, "bytes": "130", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 9000, "finished_ms": 10000, "bytes": "115", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "50",
+      "peak_at_ms": 5000,
+      "net_bytes": "20",
+      "returned_bytes": "30",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "30", "final_change_bytes": "15" }
+      ],
+      "unexplained_final_bytes": "5"
+    }
+  },
+  {
+    "id": "v2-null-volume-net",
+    "version": 2,
+    "title": "Null volume final sample makes unexplained_final_bytes null while keeping folder changes",
+    "derivation": "Volume: A=100, L=70 at 1000, Z=null -> peak=30, net=null, returned=null, incomplete=true. ok is all complete -> peak_change=28-10=18, final_change=17-10=7. unexplained=null because net_bytes is null.",
+    "samples": [[0, "100"], [1000, "70"], [2000, null]],
+    "folders": [
+      {
+        "label": "ok",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 100, "bytes": "10", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 900, "finished_ms": 1100, "bytes": "28", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2000, "finished_ms": 2100, "bytes": "17", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "30",
+      "peak_at_ms": 1000,
+      "net_bytes": null,
+      "returned_bytes": null,
+      "incomplete": true,
+      "folders": [
+        { "peak_change_bytes": "18", "final_change_bytes": "7" }
+      ],
+      "unexplained_final_bytes": null
+    }
+  }
+]

@@ -1,0 +1,150 @@
+[
+  {
+    "id": "v2-folders-8-max",
+    "version": 2,
+    "title": "Maximum of 8 folders accepted and summarized in order",
+    "derivation": "Volume: A=1000, L=800 at 1000, Z=900 -> peak=200, net=100, returned=100. Folder final changes: +10, +20, -5, 0, +15, -10, +30, +25. Sum=85. unexplained=100-85=15.",
+    "samples": [[0, "1000"], [1000, "800"], [2000, "900"]],
+    "folders": [
+      { "label": "d1", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "120", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "110", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d2", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "140", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "120", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d3", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "90", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "95", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d4", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d5", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "130", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "115", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d6", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "80", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "90", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d7", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "150", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "130", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] },
+      { "label": "d8", "observations": [{ "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 990, "finished_ms": 1010, "bytes": "135", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }, { "started_ms": 2000, "finished_ms": 2010, "bytes": "125", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }] }
+    ],
+    "summary": {
+      "peak_bytes": "200",
+      "peak_at_ms": 1000,
+      "net_bytes": "100",
+      "returned_bytes": "100",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "20", "final_change_bytes": "10" },
+        { "peak_change_bytes": "40", "final_change_bytes": "20" },
+        { "peak_change_bytes": "-10", "final_change_bytes": "-5" },
+        { "peak_change_bytes": "0", "final_change_bytes": "0" },
+        { "peak_change_bytes": "30", "final_change_bytes": "15" },
+        { "peak_change_bytes": "-20", "final_change_bytes": "-10" },
+        { "peak_change_bytes": "50", "final_change_bytes": "30" },
+        { "peak_change_bytes": "35", "final_change_bytes": "25" }
+      ],
+      "unexplained_final_bytes": "15"
+    }
+  },
+  {
+    "id": "v2-label-64-chars",
+    "version": 2,
+    "title": "Label of exactly 64 ASCII characters is accepted and preserved",
+    "derivation": "Volume: A=100, L=90 at 1000, Z=90 -> peak=10, net=10, returned=0. Label has 64 'a' characters. Single complete obs -> peak_change=0, final_change=0, unexplained=10.",
+    "samples": [[0, "100"], [1000, "90"]],
+    "folders": [
+      {
+        "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "10", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "10",
+      "peak_at_ms": 1000,
+      "net_bytes": "10",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "0" }
+      ],
+      "unexplained_final_bytes": "10"
+    }
+  },
+  {
+    "id": "v2-label-64-unicode-chars",
+    "version": 2,
+    "title": "Label of exactly 64 multi-byte Unicode characters (128 UTF-8 bytes) is accepted",
+    "derivation": "Volume: A=100, L=90 at 1000, Z=90 -> peak=10, net=10, returned=0. Label has 64 'é' characters (64 Unicode scalar values, 128 UTF-8 bytes). Single complete obs -> peak_change=0, final_change=0, unexplained=10.",
+    "samples": [[0, "100"], [1000, "90"]],
+    "folders": [
+      {
+        "label": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "10", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "10",
+      "peak_at_ms": 1000,
+      "net_bytes": "10",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "0" }
+      ],
+      "unexplained_final_bytes": "10"
+    }
+  },
+  {
+    "id": "v2-duplicate-folder-labels",
+    "version": 2,
+    "title": "[interpretation] Two folders sharing the same label are accepted (contract does not require unique labels)",
+    "derivation": "Volume: A=100, L=70 at 1000, Z=70 -> peak=30, net=30, returned=0. First 'build' grows 10->20 (final=10); second 'build' grows 5->12 (final=7). unexplained=30-(10+7)=13.",
+    "samples": [[0, "100"], [1000, "70"]],
+    "folders": [
+      {
+        "label": "build",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "10", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1000, "finished_ms": 1010, "bytes": "20", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "build",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "5", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1000, "finished_ms": 1010, "bytes": "12", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "30",
+      "peak_at_ms": 1000,
+      "net_bytes": "30",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "10", "final_change_bytes": "10" },
+        { "peak_change_bytes": "7", "final_change_bytes": "7" }
+      ],
+      "unexplained_final_bytes": "13"
+    }
+  },
+  {
+    "id": "v2-obs-max-counts",
+    "version": 2,
+    "title": "Observation integer count fields accept MAX_SAFE_INTEGER and preserve values",
+    "derivation": "Volume: A=100, L=100 at 0, Z=100 -> peak=0, net=0, returned=0. Single complete obs with files=9007199254740991, cloud_only_files=9007199254740991, unreadable_dirs=0 -> peak_change=0, final_change=0, unexplained=0.",
+    "samples": [[0, "100"], [1000, "100"]],
+    "folders": [
+      {
+        "label": "my folder",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "100", "files": 9007199254740991, "unreadable_dirs": 0, "cloud_only_files": 9007199254740991, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "0",
+      "peak_at_ms": 0,
+      "net_bytes": "0",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "0" }
+      ],
+      "unexplained_final_bytes": "0"
+    }
+  }
+]

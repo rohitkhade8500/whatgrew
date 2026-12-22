@@ -17,26 +17,73 @@ const FORBIDDEN_DIAGNOSTICS = [
 const field = (node, name) => node.members.find(([key]) => key === name)?.[1];
 const kinds = (node) => node.members.map(([key]) => key);
 
+const V1_TOP = ['samples', 'summary', 'version'];
+const V2_TOP = ['folders', 'samples', 'summary', 'version'];
+const V1_SUMMARY = ['incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes'];
+const V2_SUMMARY = ['folders', 'incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes', 'unexplained_final_bytes'];
+const OBS_KEYS = ['bytes', 'cloud_only_files', 'complete', 'files', 'finished_ms', 'started_ms', 'unreadable_dirs'];
+
+function assertNullableDecimal(node, pattern, name) {
+  if (node.type === 'literal') assert.equal(node.value, null, `${name} literal must be null`);
+  else assert.match(node.value ?? '', pattern, `${name} must be a canonical decimal string or null`);
+}
+
 // Verifies the shape of stdout with a strict parser, independent of expected values.
 export function assertSuccessShape(stdout) {
   const root = parseStrictJson(stdout);
   assert.equal(root.type, 'object', 'stdout must be one JSON object');
-  assert.deepEqual([...kinds(root)].sort(), ['samples', 'summary', 'version'], 'top-level fields');
+  const versionNode = field(root, 'version');
+  assert.ok(versionNode && versionNode.type === 'number', 'version must be a number');
+  assert.ok(versionNode.lexeme === '1' || versionNode.lexeme === '2', 'version must be 1 or 2');
+  const isV2 = versionNode.lexeme === '2';
+
+  assert.deepEqual([...kinds(root)].sort(), isV2 ? V2_TOP : V1_TOP, 'top-level fields');
   const summary = field(root, 'summary');
-  assert.deepEqual([...kinds(summary)].sort(), ['incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes'], 'summary fields');
+  assert.equal(summary.type, 'object', 'summary must be an object');
+  assert.deepEqual([...kinds(summary)].sort(), isV2 ? V2_SUMMARY : V1_SUMMARY, 'summary fields');
   assert.match(field(summary, 'peak_bytes').value ?? '', UINT, 'peak_bytes must be canonical unsigned');
   assert.equal(field(summary, 'peak_at_ms').type, 'number', 'peak_at_ms must be a number');
   assert.match(field(summary, 'peak_at_ms').lexeme, UINT, 'peak_at_ms must be an integer');
   for (const [name, pattern] of [['net_bytes', SINT], ['returned_bytes', UINT]]) {
-    const node = field(summary, name);
-    if (node.type === 'literal') assert.equal(node.value, null, `${name} literal must be null`);
-    else assert.match(node.value ?? '', pattern, `${name} must be a canonical decimal string or null`);
+    assertNullableDecimal(field(summary, name), pattern, name);
   }
   assert.equal(field(summary, 'incomplete').type, 'literal');
   assert.equal(typeof field(summary, 'incomplete').value, 'boolean', 'incomplete must be a boolean');
   for (const sample of field(root, 'samples').items) {
     assert.deepEqual([...kinds(sample)].sort(), ['available_bytes', 'elapsed_ms'], 'sample fields');
     assert.match(field(sample, 'elapsed_ms').lexeme ?? '', UINT, 'elapsed_ms must be an integer literal');
+  }
+  if (!isV2) return;
+
+  assertNullableDecimal(field(summary, 'unexplained_final_bytes'), SINT, 'unexplained_final_bytes');
+  const summaryFolders = field(summary, 'folders');
+  assert.equal(summaryFolders.type, 'array', 'summary.folders must be an array');
+  for (const entry of summaryFolders.items) {
+    assert.equal(entry.type, 'object', 'summary.folders entry must be an object');
+    assert.deepEqual([...kinds(entry)].sort(), ['final_change_bytes', 'peak_change_bytes'], 'summary.folders entry fields');
+    assertNullableDecimal(field(entry, 'peak_change_bytes'), SINT, 'peak_change_bytes');
+    assertNullableDecimal(field(entry, 'final_change_bytes'), SINT, 'final_change_bytes');
+  }
+  const folders = field(root, 'folders');
+  assert.equal(folders.type, 'array', 'folders must be an array');
+  assert.equal(summaryFolders.items.length, folders.items.length, 'summary.folders length must match folders length');
+  for (const folder of folders.items) {
+    assert.equal(folder.type, 'object', 'folder must be an object');
+    assert.deepEqual([...kinds(folder)].sort(), ['label', 'observations'], 'folder fields');
+    assert.equal(field(folder, 'label').type, 'string', 'folder.label must be a string');
+    const obsList = field(folder, 'observations');
+    assert.equal(obsList.type, 'array', 'folder.observations must be an array');
+    for (const obs of obsList.items) {
+      assert.equal(obs.type, 'object', 'observation must be an object');
+      assert.deepEqual([...kinds(obs)].sort(), OBS_KEYS, 'observation fields');
+      for (const intKey of ['started_ms', 'finished_ms', 'files', 'unreadable_dirs', 'cloud_only_files']) {
+        assert.equal(field(obs, intKey).type, 'number', `${intKey} must be a number`);
+        assert.match(field(obs, intKey).lexeme, UINT, `${intKey} must be an integer literal`);
+      }
+      assertNullableDecimal(field(obs, 'bytes'), UINT, 'observation.bytes');
+      assert.equal(field(obs, 'complete').type, 'literal');
+      assert.equal(typeof field(obs, 'complete').value, 'boolean', 'observation.complete must be a boolean');
+    }
   }
 }
 
@@ -50,7 +97,12 @@ export function assertSessionEqual(actual, expected, label = 'result') {
     return a.elapsed_ms !== s.elapsed_ms || a.available_bytes !== s.available_bytes;
   });
   assert.equal(bad, -1, `${label}: sample ${bad} was not preserved as given`);
-  assert.deepEqual(Object.keys(actual).sort(), ['samples', 'summary', 'version'], `${label}: top-level fields`);
+  if (expected.version === 2) {
+    assert.deepEqual(actual.folders, expected.folders, `${label}: folders were not preserved as given`);
+    assert.deepEqual(Object.keys(actual).sort(), V2_TOP, `${label}: top-level fields`);
+  } else {
+    assert.deepEqual(Object.keys(actual).sort(), V1_TOP, `${label}: top-level fields`);
+  }
 }
 
 function assertRan(res, what) {

@@ -1,5 +1,5 @@
 import {
-  largeVShape, largeFlat, largeWithGaps, paddedDocument, MAX_FILE, tooManySamples,
+  largeVShape, largeFlat, largeWithGaps, paddedDocument, MAX_FILE, tooManySamples, tooManyObservationsV2,
   deepNesting, unclosedDeepArray, hugeByteString, prng, randomPairs, docText,
 } from '../generators.mjs';
 import { validateReplay, expectedResult } from '../model.mjs';
@@ -44,6 +44,7 @@ export function generatedCases() {
       },
     },
     rejected('limit-10001-samples', 'one sample over the maximum', tooManySamples),
+    rejected('limit-v2-10001-observations', 'one folder observation over the v2 maximum', tooManyObservationsV2),
     rejected('limit-file-2mib-plus-1', 'one byte over 2 MiB, otherwise valid', () => paddedDocument(MAX_FILE + 1).buffer),
     rejected('limit-file-8mib', '8 MiB of padding, otherwise valid', () => paddedDocument(4 * MAX_FILE).buffer),
     rejected('limit-deep-nesting-100k', '100,000 nested arrays in an extra field', () => deepNesting(100000)),

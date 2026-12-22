@@ -1,0 +1,74 @@
+[
+  {
+    "id": "v2-label-empty",
+    "reason": "label.empty",
+    "why": "Empty folder label is rejected",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-65-chars",
+    "reason": "label.too_long",
+    "why": "65-character folder label exceeds the 64-character limit",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-65-unicode-chars",
+    "reason": "label.too_long",
+    "why": "65 multi-byte Unicode characters exceeds the 64-character limit",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-not-string",
+    "reason": "label.type",
+    "why": "Folder label must be a string",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":123,\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-forward-slash",
+    "reason": "label.invalid_char",
+    "why": "Contract forbids '/' in folder labels",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a/b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-backslash",
+    "reason": "label.invalid_char",
+    "why": "Contract forbids '\\\\' in folder labels",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\\\\b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-colon",
+    "reason": "label.invalid_char",
+    "why": "Contract forbids ':' in folder labels",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"C:cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-nul",
+    "reason": "label.invalid_char",
+    "why": "Contract forbids NUL in folder labels",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\\u0000b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-control-newline",
+    "reason": "label.invalid_char",
+    "why": "Contract forbids control characters in folder labels",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\\nb\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-control-del",
+    "reason": "label.invalid_char",
+    "why": "Contract forbids DEL control character (U+007F) in folder labels",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\\u007fb\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-dot",
+    "reason": "label.dot_segment",
+    "why": "Contract forbids '.' as a folder label",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\".\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-label-dotdot",
+    "reason": "label.dot_segment",
+    "why": "Contract forbids '..' as a folder label",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"..\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  }
+]

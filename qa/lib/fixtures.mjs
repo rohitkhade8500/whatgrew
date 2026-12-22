@@ -30,8 +30,11 @@ function readJsonFiles(dir) {
 
 export function loadValidFixtures() {
   return readJsonFiles(path.join(FIXTURES_DIR, 'valid')).map((entry) => {
+    const version = entry.version ?? 1;
     const samples = entry.samples.map(([elapsed_ms, available_bytes]) => ({ elapsed_ms, available_bytes }));
-    const inputText = entry.inputRaw ?? JSON.stringify({ version: 1, samples }, null, 2) + '\n';
+    const payload = version === 2 ? { version: 2, samples, folders: entry.folders } : { version: 1, samples };
+    const inputText = entry.inputRaw ?? JSON.stringify(payload, null, 2) + '\n';
+    const expected = version === 2 ? { version: 2, samples, folders: entry.folders, summary: entry.summary } : { version: 1, samples, summary: entry.summary };
     return {
       id: entry.id,
       file: entry.file,
@@ -39,7 +42,7 @@ export function loadValidFixtures() {
       derivation: entry.derivation,
       inputText,
       isRaw: entry.inputRaw !== undefined,
-      expected: { version: 1, samples, summary: entry.summary },
+      expected,
     };
   });
 }

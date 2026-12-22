@@ -1,6 +1,6 @@
 [
   { "id": "version-0", "reason": "version.invalid", "why": "Unsupported version", "template": "version", "value": "0" },
-  { "id": "version-2", "reason": "version.invalid", "why": "Future version", "template": "version", "value": "2" },
+  { "id": "version-2", "reason": "schema.missing_field", "why": "Version 2 without folders field", "template": "version", "value": "2" },
   { "id": "version-99", "reason": "version.invalid", "why": "Far future version", "template": "version", "value": "99" },
   { "id": "version-negative", "reason": "version.invalid", "why": "Negative version", "template": "version", "value": "-1" },
   { "id": "version-fraction", "reason": "version.invalid", "why": "Fractional version", "template": "version", "value": "1.5" },

@@ -1,0 +1,110 @@
+[
+  {
+    "id": "v2-obs-started-gt-finished",
+    "reason": "obs_time.reversed",
+    "why": "started_ms must be <= finished_ms",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":200,\"finished_ms\":100,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-overlap",
+    "reason": "obs_time.overlap",
+    "why": "Observation cannot start before previous observation finished",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":100,\"finished_ms\":500,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true},{\"started_ms\":499,\"finished_ms\":600,\"bytes\":\"110\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-out-of-order",
+    "reason": "obs_time.out_of_order",
+    "why": "Observations must be ordered by started_ms",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":500,\"finished_ms\":600,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true},{\"started_ms\":100,\"finished_ms\":200,\"bytes\":\"110\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-started-negative",
+    "reason": "obs_time.format",
+    "why": "started_ms cannot be negative",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":-1,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-finished-over-max",
+    "reason": "obs_time.range",
+    "why": "finished_ms exceeds MAX_SAFE_INTEGER",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":9007199254740992,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-started-string",
+    "reason": "obs_time.type",
+    "why": "started_ms must be a JSON number",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":\"0\",\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-bytes-nonnull-incomplete",
+    "reason": "obs.bytes_while_incomplete",
+    "why": "bytes must be null when complete is false",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":1,\"cloud_only_files\":0,\"complete\":false}]}]}"
+  },
+  {
+    "id": "v2-obs-bytes-null-complete",
+    "reason": "obs.null_while_complete",
+    "why": "bytes cannot be null when complete is true",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":null,\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-bytes-leading-zero",
+    "reason": "obs_bytes.format",
+    "why": "Observation bytes must be canonical unsigned decimal",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"010\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-bytes-over-u64",
+    "reason": "obs_bytes.range",
+    "why": "Observation bytes exceeds u64::MAX",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"18446744073709551616\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-bytes-number",
+    "reason": "obs_bytes.type",
+    "why": "Observation bytes must be a string or null",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":100,\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-files-negative",
+    "reason": "obs_count.format",
+    "why": "files cannot be negative",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":-1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-files-over-max",
+    "reason": "obs_count.range",
+    "why": "files exceeds MAX_SAFE_INTEGER",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":9007199254740992,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-files-string",
+    "reason": "obs_count.type",
+    "why": "files must be a JSON number",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":\"1\",\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-unreadable-over-max",
+    "reason": "obs_count.range",
+    "why": "unreadable_dirs exceeds MAX_SAFE_INTEGER",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":null,\"files\":1,\"unreadable_dirs\":9007199254740992,\"cloud_only_files\":0,\"complete\":false}]}]}"
+  },
+  {
+    "id": "v2-obs-cloud-negative",
+    "reason": "obs_count.format",
+    "why": "cloud_only_files cannot be negative",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":-1,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v2-obs-complete-string",
+    "reason": "obs_complete.type",
+    "why": "complete must be a JSON boolean",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":\"true\"}]}]}"
+  },
+  {
+    "id": "v2-obs-complete-number",
+    "reason": "obs_complete.type",
+    "why": "complete cannot be a number",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":1}]}]}"
+  }
+]

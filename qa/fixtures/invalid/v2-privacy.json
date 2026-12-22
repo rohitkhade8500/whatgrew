@@ -1,0 +1,51 @@
+[
+  {
+    "id": "privacy-v2-label-path",
+    "reason": "label.invalid_char",
+    "why": "Synthetic path canary in invalid folder label must not appear in stderr",
+    "canaries": ["canary_v2_user_qa7", "secret_folder_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"C:\\\\Users\\\\canary_v2_user_qa7\\\\secret_folder_qa7\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "privacy-v2-label-too-long",
+    "reason": "label.too_long",
+    "why": "Synthetic canary in overlong folder label must not appear in stderr",
+    "canaries": ["canary_v2_longlabel_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"canary_v2_longlabel_qa7_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "privacy-v2-label-control",
+    "reason": "label.invalid_char",
+    "why": "Synthetic canary alongside control char in folder label must not appear in stderr",
+    "canaries": ["canary_v2_ctrl_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"canary_v2_ctrl_qa7\\nbad\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "privacy-v2-unknown-top-key",
+    "reason": "schema.unknown_field",
+    "why": "Synthetic canary in unknown top-level v2 field must not appear in stderr",
+    "canaries": ["canary_v2_topkey_qa7", "canary_v2_topval_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"canary_v2_topkey_qa7\":\"canary_v2_topval_qa7\"}"
+  },
+  {
+    "id": "privacy-v2-unknown-folder-key",
+    "reason": "folder.unknown_field",
+    "why": "Synthetic canary in unknown folder field must not appear in stderr",
+    "canaries": ["canary_v2_folderkey_qa7", "canary_v2_dir_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"canary_v2_folderkey_qa7\":\"C:\\\\canary_v2_dir_qa7\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "privacy-v2-unknown-obs-key",
+    "reason": "observation.unknown_field",
+    "why": "Synthetic canary in unknown observation field must not appear in stderr",
+    "canaries": ["canary_v2_obskey_qa7", "canary_v2_obsval_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true,\"canary_v2_obskey_qa7\":\"canary_v2_obsval_qa7\"}]}]}"
+  },
+  {
+    "id": "privacy-v2-obs-bytes-label",
+    "reason": "obs_bytes.format",
+    "why": "Synthetic canary in observation bytes field must not appear in stderr",
+    "canaries": ["canary_v2_bytes_qa7"],
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"canary_v2_bytes_qa7\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  }
+]

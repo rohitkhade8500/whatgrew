@@ -56,6 +56,26 @@ export const MAX_FILE = 2 * MIB;
 
 export const tooManySamples = () => docText(Array.from({ length: 10001 }, (_, i) => [i, '100']));
 
+export const tooManyObservationsV2 = () =>
+  JSON.stringify({
+    version: 2,
+    samples: [{ elapsed_ms: 0, available_bytes: '100' }, { elapsed_ms: 1000, available_bytes: '90' }],
+    folders: [
+      {
+        label: 'cache',
+        observations: Array.from({ length: 10001 }, (_, i) => ({
+          started_ms: i,
+          finished_ms: i,
+          bytes: '100',
+          files: 1,
+          unreadable_dirs: 0,
+          cloud_only_files: 0,
+          complete: true,
+        })),
+      },
+    ],
+  });
+
 export const deepNesting = (depth) =>
   `{"version":1,"samples":[{"elapsed_ms":0,"available_bytes":"100"},{"elapsed_ms":1,"available_bytes":"90"}],"x":${'['.repeat(depth)}${']'.repeat(depth)}}`;
 

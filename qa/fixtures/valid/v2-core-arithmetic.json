@@ -1,0 +1,348 @@
+[
+  {
+    "id": "v2-folders-grow",
+    "version": 2,
+    "title": "Two watched folders both grow while volume free space drops",
+    "derivation": "Volume: A=100e9, L=80e9 at 2000, Z=85e9 -> peak=20e9, peak_at=2000, net=15e9, returned=5e9. cache: midpoints 200, 2000 (closest), 4200 -> peak_change=20e9-10e9=10e9, final_change=18e9-10e9=8e9. logs: midpoints 300, 2100 (closest), 4350 -> peak_change=11e9-5e9=6e9, final_change=9e9-5e9=4e9. unexplained=15e9-(8e9+4e9)=3e9.",
+    "samples": [[0, "100000000000"], [2000, "80000000000"], [4000, "85000000000"]],
+    "folders": [
+      {
+        "label": "cache",
+        "observations": [
+          { "started_ms": 100, "finished_ms": 300, "bytes": "10000000000", "files": 10, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1800, "finished_ms": 2200, "bytes": "20000000000", "files": 18, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 4100, "finished_ms": 4300, "bytes": "18000000000", "files": 15, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "logs",
+        "observations": [
+          { "started_ms": 200, "finished_ms": 400, "bytes": "5000000000", "files": 4, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1900, "finished_ms": 2300, "bytes": "11000000000", "files": 9, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 4200, "finished_ms": 4500, "bytes": "9000000000", "files": 7, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "20000000000",
+      "peak_at_ms": 2000,
+      "net_bytes": "15000000000",
+      "returned_bytes": "5000000000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "10000000000", "final_change_bytes": "8000000000" },
+        { "peak_change_bytes": "6000000000", "final_change_bytes": "4000000000" }
+      ],
+      "unexplained_final_bytes": "3000000000"
+    }
+  },
+  {
+    "id": "v2-folders-shrink",
+    "version": 2,
+    "title": "Two watched folders both shrink while volume gains free space",
+    "derivation": "Volume: A=50e9, L=45e9 at 1000, Z=60e9 -> peak=5e9, peak_at=1000, net=-10e9, returned=15e9. temp: peak_change=17e9-20e9=-3e9, final_change=13e9-20e9=-7e9. old: peak_change=11e9-12e9=-1e9, final_change=7e9-12e9=-5e9. unexplained=-10e9-(-7e9+(-5e9))=2e9.",
+    "samples": [[0, "50000000000"], [1000, "45000000000"], [3000, "60000000000"]],
+    "folders": [
+      {
+        "label": "temp",
+        "observations": [
+          { "started_ms": 100, "finished_ms": 200, "bytes": "20000000000", "files": 20, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 900, "finished_ms": 1100, "bytes": "17000000000", "files": 17, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 3100, "finished_ms": 3200, "bytes": "13000000000", "files": 12, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "old",
+        "observations": [
+          { "started_ms": 150, "finished_ms": 250, "bytes": "12000000000", "files": 8, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 950, "finished_ms": 1150, "bytes": "11000000000", "files": 7, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 3200, "finished_ms": 3300, "bytes": "7000000000", "files": 5, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "5000000000",
+      "peak_at_ms": 1000,
+      "net_bytes": "-10000000000",
+      "returned_bytes": "15000000000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "-3000000000", "final_change_bytes": "-7000000000" },
+        { "peak_change_bytes": "-1000000000", "final_change_bytes": "-5000000000" }
+      ],
+      "unexplained_final_bytes": "2000000000"
+    }
+  },
+  {
+    "id": "v2-growth-and-shrink-mix",
+    "version": 2,
+    "title": "Mix of growing, shrinking and flat-at-peak folders",
+    "derivation": "Volume: A=40e9, L=16e9 at 30000, Z=37e9 -> peak=24e9, net=3e9, returned=21e9. exports: peak=26.8e9-10e9=16.8e9, final=12.7e9-10e9=2.7e9. cache: peak=6e9-8e9=-2e9, final=6.5e9-8e9=-1.5e9. index: peak=4e9-4e9=0, final=4.3e9-4e9=0.3e9. unexplained=3e9-(2.7e9-1.5e9+0.3e9)=1.5e9.",
+    "samples": [[0, "40000000000"], [30000, "16000000000"], [60000, "37000000000"]],
+    "folders": [
+      {
+        "label": "exports",
+        "observations": [
+          { "started_ms": 100, "finished_ms": 200, "bytes": "10000000000", "files": 5, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 29500, "finished_ms": 30500, "bytes": "26800000000", "files": 12, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 60100, "finished_ms": 60200, "bytes": "12700000000", "files": 6, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "cache",
+        "observations": [
+          { "started_ms": 100, "finished_ms": 200, "bytes": "8000000000", "files": 40, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 29600, "finished_ms": 30600, "bytes": "6000000000", "files": 30, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 60100, "finished_ms": 60200, "bytes": "6500000000", "files": 32, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "index",
+        "observations": [
+          { "started_ms": 100, "finished_ms": 200, "bytes": "4000000000", "files": 100, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 29800, "finished_ms": 30200, "bytes": "4000000000", "files": 100, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 60100, "finished_ms": 60200, "bytes": "4300000000", "files": 105, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "24000000000",
+      "peak_at_ms": 30000,
+      "net_bytes": "3000000000",
+      "returned_bytes": "21000000000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "16800000000", "final_change_bytes": "2700000000" },
+        { "peak_change_bytes": "-2000000000", "final_change_bytes": "-1500000000" },
+        { "peak_change_bytes": "0", "final_change_bytes": "300000000" }
+      ],
+      "unexplained_final_bytes": "1500000000"
+    }
+  },
+  {
+    "id": "v2-folders-zero-unexplained",
+    "version": 2,
+    "title": "Exact balance gives canonical zero unexplained_final_bytes with cloud_only_files preserved",
+    "derivation": "Volume: A=40e9, L=16e9 at 30000, Z=37e9 -> net=3e9. Folders final changes: a=0, b=0.3e9, c=2.7e9. Sum=3e9. unexplained=3e9-3e9=0.",
+    "samples": [[0, "40000000000"], [30000, "16000000000"], [60000, "37000000000"]],
+    "folders": [
+      {
+        "label": "a",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 50, "bytes": "10000000000", "files": 10, "unreadable_dirs": 0, "cloud_only_files": 42, "complete": true },
+          { "started_ms": 29900, "finished_ms": 30100, "bytes": "26800000000", "files": 11, "unreadable_dirs": 0, "cloud_only_files": 42, "complete": true },
+          { "started_ms": 60000, "finished_ms": 60050, "bytes": "10000000000", "files": 10, "unreadable_dirs": 0, "cloud_only_files": 42, "complete": true }
+        ]
+      },
+      {
+        "label": "b",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 50, "bytes": "5000000000", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 29900, "finished_ms": 30100, "bytes": "9800000000", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 60000, "finished_ms": 60050, "bytes": "5300000000", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "c",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 50, "bytes": "2000000000", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 29900, "finished_ms": 30100, "bytes": "4400000000", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 60000, "finished_ms": 60050, "bytes": "4700000000", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "24000000000",
+      "peak_at_ms": 30000,
+      "net_bytes": "3000000000",
+      "returned_bytes": "21000000000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "16800000000", "final_change_bytes": "0" },
+        { "peak_change_bytes": "4800000000", "final_change_bytes": "300000000" },
+        { "peak_change_bytes": "2400000000", "final_change_bytes": "2700000000" }
+      ],
+      "unexplained_final_bytes": "0"
+    }
+  },
+  {
+    "id": "v2-unexplained-negative",
+    "version": 2,
+    "title": "Folder grows more than volume net drop, yielding negative unexplained_final_bytes",
+    "derivation": "Volume: A=10e9, L=7e9 at 1000, Z=8e9 -> peak=3e9, net=2e9, returned=1e9. work: peak=6e9-1e9=5e9, final=5e9-1e9=4e9. unexplained=2e9-4e9=-2e9.",
+    "samples": [[0, "10000000000"], [1000, "7000000000"], [2000, "8000000000"]],
+    "folders": [
+      {
+        "label": "work",
+        "observations": [
+          { "started_ms": 50, "finished_ms": 150, "bytes": "1000000000", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 900, "finished_ms": 1100, "bytes": "6000000000", "files": 6, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2050, "finished_ms": 2150, "bytes": "5000000000", "files": 5, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "3000000000",
+      "peak_at_ms": 1000,
+      "net_bytes": "2000000000",
+      "returned_bytes": "1000000000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "5000000000", "final_change_bytes": "4000000000" }
+      ],
+      "unexplained_final_bytes": "-2000000000"
+    }
+  },
+  {
+    "id": "v2-unexplained-negative-volume-gain",
+    "version": 2,
+    "title": "Volume gains space while folder grows, yielding larger negative unexplained_final_bytes",
+    "derivation": "Volume: A=10e9, L=10e9 at 0, Z=15e9 -> peak=0, net=-5e9, returned=5e9. work: peak=0 (obs0 closest to 0), final=5e9-2e9=3e9. unexplained=-5e9-3e9=-8e9.",
+    "samples": [[0, "10000000000"], [1000, "15000000000"]],
+    "folders": [
+      {
+        "label": "work",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "2000000000", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "5000000000", "files": 5, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "0",
+      "peak_at_ms": 0,
+      "net_bytes": "-5000000000",
+      "returned_bytes": "5000000000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "3000000000" }
+      ],
+      "unexplained_final_bytes": "-8000000000"
+    }
+  },
+  {
+    "id": "v2-unexplained-above-2p53",
+    "version": 2,
+    "title": "Exact 1-byte precision above 2^53 in folder changes and unexplained_final_bytes",
+    "derivation": "Volume: A=10000000000000000, L=0 at 1000, Z=1 -> peak=10000000000000000, net=9999999999999999, returned=1. huge: first=10000000000000001, peak_obs=10000000000000000 (diff -1), last=1 (diff -10000000000000000). unexplained=9999999999999999-(-10000000000000000)=19999999999999999.",
+    "samples": [[0, "10000000000000000"], [1000, "0"], [2000, "1"]],
+    "folders": [
+      {
+        "label": "huge",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "10000000000000001", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "10000000000000000", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2010, "finished_ms": 2020, "bytes": "1", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "10000000000000000",
+      "peak_at_ms": 1000,
+      "net_bytes": "9999999999999999",
+      "returned_bytes": "1",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "-1", "final_change_bytes": "-10000000000000000" }
+      ],
+      "unexplained_final_bytes": "19999999999999999"
+    }
+  },
+  {
+    "id": "v2-unexplained-above-2p53-neg",
+    "version": 2,
+    "title": "Negative unexplained_final_bytes beyond 2^54 preserving 1-byte precision",
+    "derivation": "Volume: A=1, L=1 at 0, Z=10000000000000000 -> peak=0, net=-9999999999999999, returned=9999999999999999. huge: 0 -> 10000000000000002 (final=10000000000000002). unexplained=-9999999999999999-10000000000000002=-20000000000000001.",
+    "samples": [[0, "1"], [1000, "10000000000000000"]],
+    "folders": [
+      {
+        "label": "huge",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "10000000000000002", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "0",
+      "peak_at_ms": 0,
+      "net_bytes": "-9999999999999999",
+      "returned_bytes": "9999999999999999",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "10000000000000002" }
+      ],
+      "unexplained_final_bytes": "-20000000000000001"
+    }
+  },
+  {
+    "id": "v2-unexplained-beyond-i64-neg",
+    "version": 2,
+    "title": "Negative unexplained_final_bytes equal to -3 * u64::MAX (requires wide signed math)",
+    "derivation": "U=18446744073709551615. Volume: 0 -> U -> net=-U. Folders f1, f2 each 0 -> U -> final=U each. unexplained=-U-(U+U)=-3*U=-55340232221128654845.",
+    "samples": [[0, "0"], [1000, "18446744073709551615"]],
+    "folders": [
+      {
+        "label": "f1",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "18446744073709551615", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "f2",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "18446744073709551615", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "0",
+      "peak_at_ms": 0,
+      "net_bytes": "-18446744073709551615",
+      "returned_bytes": "18446744073709551615",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "18446744073709551615" },
+        { "peak_change_bytes": "0", "final_change_bytes": "18446744073709551615" }
+      ],
+      "unexplained_final_bytes": "-55340232221128654845"
+    }
+  },
+  {
+    "id": "v2-unexplained-beyond-i64-pos",
+    "version": 2,
+    "title": "Positive unexplained_final_bytes equal to +3 * u64::MAX (requires wide signed math)",
+    "derivation": "U=18446744073709551615. Volume: U -> 0 -> net=U, peak=U at 1000, returned=0. Folders f1, f2 each U -> 0 -> final=-U each. unexplained=U-(-U-U)=3*U=55340232221128654845.",
+    "samples": [[0, "18446744073709551615"], [1000, "0"]],
+    "folders": [
+      {
+        "label": "f1",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "18446744073709551615", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1000, "finished_ms": 1010, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "f2",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "18446744073709551615", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1000, "finished_ms": 1010, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "summary": {
+      "peak_bytes": "18446744073709551615",
+      "peak_at_ms": 1000,
+      "net_bytes": "18446744073709551615",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "-18446744073709551615", "final_change_bytes": "-18446744073709551615" },
+        { "peak_change_bytes": "-18446744073709551615", "final_change_bytes": "-18446744073709551615" }
+      ],
+      "unexplained_final_bytes": "55340232221128654845"
+    }
+  }
+]

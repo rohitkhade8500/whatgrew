@@ -1,4 +1,4 @@
-// QA oracle for WhatGrew session format v1.
+// QA oracle for WhatGrew session format v1 and v2.
 // Written from contracts/README.md and docs/session-contract.md only.
 // It never imports the desktop reader, the Rust engine or the preview.
 import { parseStrictJson, JsonError } from './strict-json.mjs';
@@ -7,12 +7,21 @@ export const LIMITS = Object.freeze({
   maxFileBytes: 2 * 1024 * 1024,
   minSamples: 2,
   maxSamples: 10000,
+  minFolders: 1,
+  maxFolders: 8,
+  minObservations: 1,
+  maxObservations: 10000,
+  maxLabelChars: 64,
   maxElapsedMs: 9007199254740991n,
   maxU64: 18446744073709551615n,
 });
 
 const UINT = /^(0|[1-9][0-9]*)$/; // canonical unsigned decimal
+const TOP_V1 = ['version', 'samples'];
+const TOP_V2 = ['version', 'samples', 'folders'];
+const OBS_FIELDS = ['started_ms', 'finished_ms', 'bytes', 'files', 'unreadable_dirs', 'cloud_only_files', 'complete'];
 const reject = (reason) => ({ ok: false, reason });
+const absBigInt = (n) => (n < 0n ? -n : n);
 
 // Returns { reason } on failure or { fields } (Map) on success.
 // Check order: duplicate, unknown, missing.
@@ -32,19 +41,123 @@ function readObject(node, allowed, prefix) {
   return { fields };
 }
 
-function readElapsed(node) {
-  if (node.type !== 'number') return { reason: 'elapsed.type' };
-  if (!UINT.test(node.lexeme)) return { reason: 'elapsed.format' };
-  if (BigInt(node.lexeme) > LIMITS.maxElapsedMs) return { reason: 'elapsed.range' };
+function readSafeInt(node, prefix) {
+  if (node.type !== 'number') return { reason: `${prefix}.type` };
+  if (!UINT.test(node.lexeme)) return { reason: `${prefix}.format` };
+  if (BigInt(node.lexeme) > LIMITS.maxElapsedMs) return { reason: `${prefix}.range` };
   return { value: Number(node.lexeme) };
 }
 
-function readBytes(node) {
+function readBytes(node, prefix = 'bytes') {
   if (node.type === 'literal' && node.value === null) return { value: null };
-  if (node.type !== 'string') return { reason: 'bytes.type' };
-  if (!UINT.test(node.value)) return { reason: 'bytes.format' };
-  if (BigInt(node.value) > LIMITS.maxU64) return { reason: 'bytes.range' };
+  if (node.type !== 'string') return { reason: `${prefix}.type` };
+  if (!UINT.test(node.value)) return { reason: `${prefix}.format` };
+  if (BigInt(node.value) > LIMITS.maxU64) return { reason: `${prefix}.range` };
   return { value: node.value };
+}
+
+function readLabel(node) {
+  if (node.type !== 'string') return { reason: 'label.type' };
+  const value = node.value;
+  const chars = [...value];
+  if (chars.length === 0) return { reason: 'label.empty' };
+  if (chars.length > LIMITS.maxLabelChars) return { reason: 'label.too_long' };
+  if (value === '.' || value === '..') return { reason: 'label.dot_segment' };
+  for (const ch of chars) {
+    const code = ch.codePointAt(0);
+    if (
+      code <= 0x1f ||
+      (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0xd800 && code <= 0xdfff) ||
+      ch === '/' ||
+      ch === '\\' ||
+      ch === ':'
+    ) {
+      return { reason: 'label.invalid_char' };
+    }
+  }
+  return { value };
+}
+
+function readTopLevel(root) {
+  if (root.type !== 'object') return { reason: 'schema.top_not_object' };
+  const fields = new Map();
+  for (const [key, value] of root.members) {
+    if (fields.has(key)) return { reason: 'schema.duplicate_field' };
+    fields.set(key, value);
+  }
+  const versionNode = fields.get('version');
+  const version =
+    versionNode && versionNode.type === 'number' && (versionNode.lexeme === '1' || versionNode.lexeme === '2')
+      ? Number(versionNode.lexeme)
+      : null;
+  const allowedKeys = version === 1 ? TOP_V1 : TOP_V2;
+  for (const key of fields.keys()) {
+    if (!allowedKeys.includes(key)) return { reason: 'schema.unknown_field' };
+  }
+  const requiredKeys = version === 2 ? TOP_V2 : TOP_V1;
+  for (const key of requiredKeys) {
+    if (!fields.has(key)) return { reason: 'schema.missing_field' };
+  }
+  if (version === null) return { reason: 'version.invalid' };
+  return { version, fields };
+}
+
+function readFolders(list) {
+  if (list.type !== 'array') return { reason: 'folders.not_array' };
+  if (list.items.length < LIMITS.minFolders) return { reason: 'folders.count_low' };
+  if (list.items.length > LIMITS.maxFolders) return { reason: 'folders.count_high' };
+
+  const folders = [];
+  for (const item of list.items) {
+    const entry = readObject(item, ['label', 'observations'], 'folder');
+    if (entry.reason) return { reason: entry.reason };
+    const label = readLabel(entry.fields.get('label'));
+    if (label.reason) return { reason: label.reason };
+    const obsList = entry.fields.get('observations');
+    if (obsList.type !== 'array') return { reason: 'observations.not_array' };
+    if (obsList.items.length < LIMITS.minObservations) return { reason: 'observations.count_low' };
+    if (obsList.items.length > LIMITS.maxObservations) return { reason: 'observations.count_high' };
+
+    const observations = [];
+    for (const obsItem of obsList.items) {
+      const obs = readObject(obsItem, OBS_FIELDS, 'observation');
+      if (obs.reason) return { reason: obs.reason };
+      const started = readSafeInt(obs.fields.get('started_ms'), 'obs_time');
+      if (started.reason) return { reason: started.reason };
+      const finished = readSafeInt(obs.fields.get('finished_ms'), 'obs_time');
+      if (finished.reason) return { reason: finished.reason };
+      if (started.value > finished.value) return { reason: 'obs_time.reversed' };
+      const previous = observations.at(-1);
+      if (previous && started.value < previous.started_ms) return { reason: 'obs_time.out_of_order' };
+      if (previous && started.value < previous.finished_ms) return { reason: 'obs_time.overlap' };
+      const bytesValue = readBytes(obs.fields.get('bytes'), 'obs_bytes');
+      if (bytesValue.reason) return { reason: bytesValue.reason };
+      const files = readSafeInt(obs.fields.get('files'), 'obs_count');
+      if (files.reason) return { reason: files.reason };
+      const unreadableDirs = readSafeInt(obs.fields.get('unreadable_dirs'), 'obs_count');
+      if (unreadableDirs.reason) return { reason: unreadableDirs.reason };
+      const cloudOnlyFiles = readSafeInt(obs.fields.get('cloud_only_files'), 'obs_count');
+      if (cloudOnlyFiles.reason) return { reason: cloudOnlyFiles.reason };
+      const completeNode = obs.fields.get('complete');
+      if (completeNode.type !== 'literal' || typeof completeNode.value !== 'boolean') {
+        return { reason: 'obs_complete.type' };
+      }
+      if (!completeNode.value && bytesValue.value !== null) return { reason: 'obs.bytes_while_incomplete' };
+      if (completeNode.value && bytesValue.value === null) return { reason: 'obs.null_while_complete' };
+      observations.push({
+        started_ms: started.value,
+        finished_ms: finished.value,
+        bytes: bytesValue.value,
+        files: files.value,
+        unreadable_dirs: unreadableDirs.value,
+        cloud_only_files: cloudOnlyFiles.value,
+        complete: completeNode.value,
+      });
+    }
+    folders.push({ label: label.value, observations });
+  }
+  return { folders };
 }
 
 // Accepts a Buffer. Returns { ok: true, session } or { ok: false, reason }.
@@ -63,10 +176,8 @@ export function validateReplay(bytes) {
     if (!(error instanceof JsonError)) throw error;
     return reject(error.message.startsWith('nesting') ? 'syntax.depth' : 'syntax');
   }
-  const top = readObject(root, ['version', 'samples'], 'schema');
-  if (top.reason) return reject(top.reason === 'schema.not_object' ? 'schema.top_not_object' : top.reason);
-  const version = top.fields.get('version');
-  if (version.type !== 'number' || version.lexeme !== '1') return reject('version.invalid');
+  const top = readTopLevel(root);
+  if (top.reason) return reject(top.reason);
   const list = top.fields.get('samples');
   if (list.type !== 'array') return reject('samples.not_array');
   if (list.items.length < LIMITS.minSamples) return reject('samples.count_low');
@@ -76,7 +187,7 @@ export function validateReplay(bytes) {
   for (const item of list.items) {
     const entry = readObject(item, ['elapsed_ms', 'available_bytes'], 'sample');
     if (entry.reason) return reject(entry.reason);
-    const elapsed = readElapsed(entry.fields.get('elapsed_ms'));
+    const elapsed = readSafeInt(entry.fields.get('elapsed_ms'), 'elapsed');
     if (elapsed.reason) return reject(elapsed.reason);
     const previous = samples.at(-1);
     if (!previous && elapsed.value !== 0) return reject('elapsed.first_nonzero');
@@ -86,7 +197,11 @@ export function validateReplay(bytes) {
     if (!previous && bytesValue.value === null) return reject('baseline.null');
     samples.push({ elapsed_ms: elapsed.value, available_bytes: bytesValue.value });
   }
-  return { ok: true, session: { version: 1, samples } };
+  if (top.version === 1) return { ok: true, session: { version: 1, samples } };
+
+  const folders = readFolders(top.fields.get('folders'));
+  if (folders.reason) return reject(folders.reason);
+  return { ok: true, session: { version: 2, samples, folders: folders.folders } };
 }
 
 // Measurement table from docs/session-contract.md, in BigInt.
@@ -118,6 +233,43 @@ export function summarize(samples) {
   };
 }
 
+// v2 summary rules from contracts/README.md ("Session format v2"), in BigInt.
+export function summarizeV2(samples, folders) {
+  const volume = summarize(samples);
+  const twicePeakAt = 2n * BigInt(volume.peak_at_ms);
+  const folderSummaries = folders.map((folder) => {
+    const first = folder.observations[0];
+    const last = folder.observations.at(-1);
+    let peakChange = null;
+    if (first.complete) {
+      const firstBytes = BigInt(first.bytes);
+      let bestDist = null;
+      let bestBytes = null;
+      for (const obs of folder.observations) {
+        if (!obs.complete) continue;
+        const dist = absBigInt(BigInt(obs.started_ms) + BigInt(obs.finished_ms) - twicePeakAt);
+        if (bestDist === null || dist < bestDist) { // strict "<" keeps the earlier observation on ties
+          bestDist = dist;
+          bestBytes = BigInt(obs.bytes);
+        }
+      }
+      if (bestBytes !== null) peakChange = (bestBytes - firstBytes).toString();
+    }
+    const finalChange =
+      first.complete && last.complete ? (BigInt(last.bytes) - BigInt(first.bytes)).toString() : null;
+    return { peak_change_bytes: peakChange, final_change_bytes: finalChange };
+  });
+  let unexplained = null;
+  if (volume.net_bytes !== null && folderSummaries.every((f) => f.final_change_bytes !== null)) {
+    const totalFolderChange = folderSummaries.reduce((sum, f) => sum + BigInt(f.final_change_bytes), 0n);
+    unexplained = (BigInt(volume.net_bytes) - totalFolderChange).toString();
+  }
+  return { ...volume, folders: folderSummaries, unexplained_final_bytes: unexplained };
+}
+
 export function expectedResult(session) {
+  if (session.version === 2) {
+    return { version: 2, samples: session.samples, folders: session.folders, summary: summarizeV2(session.samples, session.folders) };
+  }
   return { version: 1, samples: session.samples, summary: summarize(session.samples) };
 }

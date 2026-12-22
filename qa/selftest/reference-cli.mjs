@@ -4,7 +4,7 @@
 // QA_MUTANT selects a deliberate fault from mutants.mjs.
 import fs from 'node:fs';
 import { validateReplay } from '../lib/model.mjs';
-import { LENIENT, computeSummary } from './mutants.mjs';
+import { LENIENT, computeSummary, computeSummaryV2 } from './mutants.mjs';
 
 const mutant = process.env.QA_MUTANT ?? '';
 const [command, file, ...extra] = process.argv.slice(2);
@@ -53,6 +53,9 @@ function lenient(outcome) {
       elapsed_ms: s.elapsed_ms,
       available_bytes: s.available_bytes === null ? null : String(s.available_bytes),
     }));
+    if (document.version === 2 && Array.isArray(document.folders)) {
+      return { ok: true, session: { version: 2, samples, folders: document.folders } };
+    }
     return { ok: true, session: { version: 1, samples } };
   } catch {
     return undefined;
@@ -66,13 +69,13 @@ if (!outcome.ok) {
   fail(mutant === 'leak-input' ? `error: invalid input near ${bytes.toString('utf8').slice(0, 150)}` : 'error: invalid input');
 }
 
-const { samples } = outcome.session;
+const { samples, version, folders } = outcome.session;
 if (mutant === 'waits' && samples.at(-1).elapsed_ms > 1e9) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000);
 if (mutant === 'writes-file') fs.writeFileSync(`${file}.cache`, 'x');
 
-const result = {
-  version: 1,
-  samples: mutant === 'drop-null-samples' ? samples.filter((s) => s.available_bytes !== null) : samples,
-  summary: computeSummary(mutant, samples),
-};
+const outSamples = mutant === 'drop-null-samples' ? samples.filter((s) => s.available_bytes !== null) : samples;
+const result =
+  version === 2
+    ? { version: 2, samples: outSamples, folders, summary: computeSummaryV2(mutant, samples, folders) }
+    : { version: 1, samples: outSamples, summary: computeSummary(mutant, samples) };
 process.stdout.write(`${mutant === 'banner' ? 'whatgrew replay\n' : ''}${JSON.stringify(result)}\n`);
