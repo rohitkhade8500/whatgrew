@@ -1,0 +1,78 @@
+// QA-owned stand-in for `whatgrew replay <path>`, built on the QA oracle.
+// Used only by qa/selftest to prove that the acceptance suite passes a correct CLI
+// and fails broken ones. It is not the product and not evidence about the Rust engine.
+// QA_MUTANT selects a deliberate fault from mutants.mjs.
+import fs from 'node:fs';
+import { validateReplay } from '../lib/model.mjs';
+import { LENIENT, computeSummary } from './mutants.mjs';
+
+const mutant = process.env.QA_MUTANT ?? '';
+const [command, file, ...extra] = process.argv.slice(2);
+
+function fail(message, status = 1) {
+  process.stderr.write(`${message}\n`);
+  process.exit(mutant === 'exit-zero-on-error' ? 0 : status);
+}
+
+// Stand-in for `record` argument parsing only. It never samples a disk.
+// Valid arguments reach a 6 s wait, which models a recorder that started and trips the 3 s test timeout.
+function recordStub(args) {
+  const given = new Map();
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]];
+    if ((flag !== '--drive' && flag !== '--seconds') || value === undefined || given.has(flag)) fail('error: invalid arguments', 2);
+    given.set(flag, value);
+  }
+  const drive = given.get('--drive');
+  const seconds = given.get('--seconds');
+  if (drive === undefined || seconds === undefined) fail('error: invalid arguments', 2);
+  const driveOk = /^[A-Za-z]:$/.test(drive) || mutant === 'record-lenient-drive';
+  const strict = /^[1-9][0-9]{0,2}$/.test(seconds) && Number(seconds) <= 300;
+  const secondsOk = strict || (mutant === 'record-lenient-seconds' && /^[0-9]+$/.test(seconds));
+  if (!driveOk || !secondsOk) fail(mutant === 'record-leaks-drive' ? `error: invalid drive ${drive}` : 'error: invalid arguments', 2);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
+  fail('error: unsupported platform', 1);
+}
+
+if (command === 'record') recordStub(process.argv.slice(3));
+if (command !== 'replay' || !file || extra.length > 0) fail('usage: whatgrew replay <path>', 2);
+
+let bytes;
+try {
+  bytes = fs.readFileSync(file);
+} catch {
+  fail(mutant === 'leak-path' ? `error: cannot read ${file}` : 'error: cannot read input');
+}
+
+// A faulty variant accepts some inputs that the spec rejects.
+function lenient(outcome) {
+  if (!LENIENT[mutant]?.includes(outcome.reason)) return undefined;
+  try {
+    const document = JSON.parse(bytes.toString('utf8'));
+    const samples = document.samples.map((s) => ({
+      elapsed_ms: s.elapsed_ms,
+      available_bytes: s.available_bytes === null ? null : String(s.available_bytes),
+    }));
+    return { ok: true, session: { version: 1, samples } };
+  } catch {
+    return undefined;
+  }
+}
+
+let outcome = validateReplay(bytes);
+if (!outcome.ok) outcome = lenient(outcome) ?? outcome;
+if (!outcome.ok) {
+  if (mutant === 'panic' && outcome.reason === 'syntax.depth') fail("thread 'main' panicked at src/main.rs:1:1:\nstack overflow", 101);
+  fail(mutant === 'leak-input' ? `error: invalid input near ${bytes.toString('utf8').slice(0, 150)}` : 'error: invalid input');
+}
+
+const { samples } = outcome.session;
+if (mutant === 'waits' && samples.at(-1).elapsed_ms > 1e9) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000);
+if (mutant === 'writes-file') fs.writeFileSync(`${file}.cache`, 'x');
+
+const result = {
+  version: 1,
+  samples: mutant === 'drop-null-samples' ? samples.filter((s) => s.available_bytes !== null) : samples,
+  summary: computeSummary(mutant, samples),
+};
+process.stdout.write(`${mutant === 'banner' ? 'whatgrew replay\n' : ''}${JSON.stringify(result)}\n`);

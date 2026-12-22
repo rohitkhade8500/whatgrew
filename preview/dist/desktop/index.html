@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101216">
+<title>WhatGrew · Desktop preview</title>
+<link rel="icon" href="../shared/mark.svg">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="desktop.css">
+<script defer src="../shared/icons.js"></script>
+<script defer src="data.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<div id="layout">
+  <div id="shade" hidden></div>
+  <aside id="sidebar">
+    <div class="sidehead">
+      <a class="brand" href="../index.html" target="_top"><img alt="" src="../shared/mark.svg">WhatGrew</a>
+      <button class="ib mobile" aria-label="Close menu" data-do="menu" data-icon="close"></button>
+    </div>
+    <button class="btn main" data-do="new"><span data-icon="record"></span>New recording</button>
+    <nav id="sections" aria-label="Workspace"></nav>
+    <div class="smallhead">Recent sessions</div>
+    <div id="recent"></div>
+    <div class="sidefoot">
+      <div id="drive"></div>
+      <button class="sideitem" data-do="settings"><span data-icon="settings"></span>Settings</button>
+      <a href="../index.html" target="_top" class="sideitem"><span data-icon="globe"></span>Product website</a>
+    </div>
+  </aside>
+  <div id="workspace">
+    <header class="toolbar">
+      <button class="ib mobile" data-do="menu" aria-label="Menu" data-icon="menu"></button>
+      <div id="crumb"></div>
+      <div class="tools"><span class="sample">Sample data</span>
+        <button class="ib" id="theme" data-do="theme" aria-label="Switch theme"></button>
+        <button class="ib" data-do="info" aria-label="About this demo" data-icon="info"></button>
+      </div>
+    </header>
+    <main id="screen"></main>
+  </div>
+</div>
+<dialog id="modal" aria-labelledby="modal-title"></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

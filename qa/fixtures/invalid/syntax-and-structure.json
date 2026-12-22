@@ -1,0 +1,22 @@
+[
+  { "id": "empty-file", "reason": "syntax", "why": "Zero-byte file", "text": "" },
+  { "id": "whitespace-only", "reason": "syntax", "why": "Only whitespace", "text": "  \n\t " },
+  { "id": "not-json-text", "reason": "syntax", "why": "Plain text", "text": "this is not json" },
+  { "id": "truncated-document", "reason": "syntax", "why": "Cut off inside the samples array", "text": "{\"version\":1,\"samples\":[@S0@" },
+  { "id": "trailing-garbage", "reason": "syntax", "why": "Valid document followed by text", "text": "@B@ x" },
+  { "id": "two-documents", "reason": "syntax", "why": "Two documents back to back", "text": "@B@@B@" },
+  { "id": "trailing-comma-array", "reason": "syntax", "why": "Trailing comma in samples", "text": "{\"version\":1,\"samples\":[@S0@,@S1@,]}" },
+  { "id": "trailing-comma-object", "reason": "syntax", "why": "Trailing comma in top-level object", "text": "{\"version\":1,\"samples\":[@S0@,@S1@],}" },
+  { "id": "comment-inside-object", "reason": "syntax", "why": "JSON has no comments", "text": "{\"version\":1,/* c */\"samples\":[@S0@,@S1@]}" },
+  { "id": "single-quoted-keys", "reason": "syntax", "why": "Single quotes are not JSON", "text": "{'version':1,'samples':[]}" },
+  { "id": "nan-literal", "reason": "syntax", "why": "NaN is not a JSON value", "template": "bytes@1", "value": "NaN" },
+  { "id": "nul-after-document", "reason": "syntax", "why": "NUL byte after a valid document", "text": "@B@\u0000" },
+  { "id": "invalid-utf8-ff", "reason": "encoding.utf8", "why": "Byte 0xFF inside a string", "latin1": "{\"version\":1,\"samples\":[@S0@,{\"elapsed_ms\":1000,\"available_bytes\":\"9\u00ff\"}]}" },
+  { "id": "invalid-utf8-truncated-sequence", "reason": "encoding.utf8", "why": "Two bytes of a three-byte sequence", "latin1": "{\"version\":1,\"samples\":[@S0@,{\"elapsed_ms\":1000,\"available_bytes\":\"9\u00e2\u0082\"}]}" },
+  { "id": "invalid-utf8-lone-continuation", "reason": "encoding.utf8", "why": "Continuation byte 0x80 without a lead byte", "latin1": "{\"version\":1,\"samples\":[@S0@,{\"elapsed_ms\":1000,\"available_bytes\":\"9\u0080\"}]}" },
+  { "id": "top-level-empty-array", "reason": "schema.top_not_object", "why": "Array instead of object", "text": "[]" },
+  { "id": "top-level-samples-array", "reason": "schema.top_not_object", "why": "Samples without the wrapper object", "text": "[@S0@,@S1@]" },
+  { "id": "top-level-null", "reason": "schema.top_not_object", "why": "null document", "text": "null" },
+  { "id": "top-level-number", "reason": "schema.top_not_object", "why": "Number document", "text": "1" },
+  { "id": "top-level-string", "reason": "schema.top_not_object", "why": "String document", "text": "\"x\"" }
+]

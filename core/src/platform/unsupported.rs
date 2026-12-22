@@ -1,0 +1,67 @@
+use crate::error::CoreError;
+use crate::model::{DriveLetter, SessionResult, VolumeId};
+use crate::record::{
+    record_session, record_session_with_observer, record_session_with_stop, Cancellation,
+    MonotonicClock, SampleObserver, SampleReadError, StopSignal, VolumeError, VolumeProvider,
+    VolumeReading,
+};
+
+struct UnsupportedVolumeProvider;
+
+impl VolumeProvider for UnsupportedVolumeProvider {
+    fn read_baseline(&mut self) -> Result<VolumeReading, VolumeError> {
+        Err(VolumeError::UnsupportedPlatform)
+    }
+
+    fn read_sample(&mut self, _expected_id: &VolumeId) -> Result<u64, SampleReadError> {
+        Err(SampleReadError::DriveLost)
+    }
+}
+
+/// Returns an empty list on non-Windows platforms.
+pub fn list_fixed_drives() -> Vec<DriveLetter> {
+    Vec::new()
+}
+
+/// Validates recording inputs and reports that live recording is unavailable on this OS.
+pub fn record_drive(
+    _drive: DriveLetter,
+    duration_secs: u64,
+    cancel: &dyn Cancellation,
+) -> Result<SessionResult, CoreError> {
+    let mut clock = MonotonicClock::new();
+    let mut provider = UnsupportedVolumeProvider;
+    record_session(duration_secs, &mut clock, &mut provider, cancel)
+}
+
+/// Validates recording inputs with early `Stop` and reports that live recording is unavailable.
+pub fn record_drive_with_stop(
+    _drive: DriveLetter,
+    duration_secs: u64,
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+) -> Result<SessionResult, CoreError> {
+    let mut clock = MonotonicClock::new();
+    let mut provider = UnsupportedVolumeProvider;
+    record_session_with_stop(duration_secs, &mut clock, &mut provider, cancel, stop)
+}
+
+/// Validates recording inputs with early `Stop` and observer; reports unsupported platform.
+pub fn record_drive_with_observer(
+    _drive: DriveLetter,
+    duration_secs: u64,
+    cancel: &dyn Cancellation,
+    stop: &dyn StopSignal,
+    observer: &mut dyn SampleObserver,
+) -> Result<SessionResult, CoreError> {
+    let mut clock = MonotonicClock::new();
+    let mut provider = UnsupportedVolumeProvider;
+    record_session_with_observer(
+        duration_secs,
+        &mut clock,
+        &mut provider,
+        cancel,
+        stop,
+        observer,
+    )
+}

@@ -1,0 +1,93 @@
+[
+  {
+    "id": "tie-three-way-nonadjacent",
+    "title": "Equal minima at three separate times with net gain",
+    "derivation": "GB 30,25,28,25,29,25,31. L=25 first at 1000. Z=31. peak=5e9. net=30-31=-1e9. returned=31-25=6e9.",
+    "samples": [[0, "30000000000"], [1000, "25000000000"], [2000, "28000000000"], [3000, "25000000000"], [4000, "29000000000"], [5000, "25000000000"], [6000, "31000000000"]],
+    "summary": { "peak_bytes": "5000000000", "peak_at_ms": 1000, "net_bytes": "-1000000000", "returned_bytes": "6000000000", "incomplete": false }
+  },
+  {
+    "id": "tie-baseline-is-minimum",
+    "title": "Baseline ties with a later reading",
+    "derivation": "GB 10,12,10,15. L=10 first at 0 (the baseline). peak=0 at 0, not 2000. net=10-15=-5e9. returned=15-10=5e9.",
+    "samples": [[0, "10000000000"], [1000, "12000000000"], [2000, "10000000000"], [3000, "15000000000"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-5000000000", "returned_bytes": "5000000000", "incomplete": false }
+  },
+  {
+    "id": "tie-final-equals-minimum",
+    "title": "Final reading equals an earlier minimum",
+    "derivation": "GB 20,15,18,15. L=15 first at 1000. Z=15. peak=5e9. net=20-15=5e9. returned=0.",
+    "samples": [[0, "20000000000"], [1000, "15000000000"], [2000, "18000000000"], [3000, "15000000000"]],
+    "summary": { "peak_bytes": "5000000000", "peak_at_ms": 1000, "net_bytes": "5000000000", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "tie-across-missing-reading",
+    "title": "Equal minima separated by a missing reading",
+    "derivation": "GB 40,30,null,30,35. L=30 first at 1000, not 3000. Z=35. peak=10e9. net=40-35=5e9. returned=35-30=5e9. incomplete.",
+    "samples": [[0, "40000000000"], [1000, "30000000000"], [2000, null], [3000, "30000000000"], [4000, "35000000000"]],
+    "summary": { "peak_bytes": "10000000000", "peak_at_ms": 1000, "net_bytes": "5000000000", "returned_bytes": "5000000000", "incomplete": true }
+  },
+  {
+    "id": "missing-spec-example",
+    "title": "40 -> missing -> 28 -> missing GB (shared acceptance case)",
+    "derivation": "A=40e9, L=28e9 at 2000. Final reading failed so net and returned are null. peak=12e9. incomplete.",
+    "samples": [[0, "40000000000"], [1000, null], [2000, "28000000000"], [3000, null]],
+    "summary": { "peak_bytes": "12000000000", "peak_at_ms": 2000, "net_bytes": null, "returned_bytes": null, "incomplete": true }
+  },
+  {
+    "id": "missing-intermediate-valid-final",
+    "title": "Gap in the middle, valid final",
+    "derivation": "GB 40,null,28,35. L=28 at 2000. Z=35. peak=12e9. net=40-35=5e9. returned=35-28=7e9. incomplete. Check: 7e9+5e9=12e9.",
+    "samples": [[0, "40000000000"], [1000, null], [2000, "28000000000"], [3000, "35000000000"]],
+    "summary": { "peak_bytes": "12000000000", "peak_at_ms": 2000, "net_bytes": "5000000000", "returned_bytes": "7000000000", "incomplete": true }
+  },
+  {
+    "id": "missing-final-only",
+    "title": "Falling space, final reading failed",
+    "derivation": "GB 40,30,20,null. L=20 at 2000. Final unknown, so no earlier value stands in for it. peak=20e9. net=null. returned=null.",
+    "samples": [[0, "40000000000"], [1000, "30000000000"], [2000, "20000000000"], [3000, null]],
+    "summary": { "peak_bytes": "20000000000", "peak_at_ms": 2000, "net_bytes": null, "returned_bytes": null, "incomplete": true }
+  },
+  {
+    "id": "missing-dip-not-guessed",
+    "title": "A missing reading is never filled in",
+    "derivation": "GB 40,30,null,35. Only valid readings count. L=30 at 1000. Z=35. peak=10e9. net=5e9. returned=5e9. incomplete.",
+    "samples": [[0, "40000000000"], [1000, "30000000000"], [2000, null], [3000, "35000000000"]],
+    "summary": { "peak_bytes": "10000000000", "peak_at_ms": 1000, "net_bytes": "5000000000", "returned_bytes": "5000000000", "incomplete": true }
+  },
+  {
+    "id": "missing-all-after-baseline",
+    "title": "Only the baseline is valid",
+    "derivation": "A=L=40e9 at 0. peak=0. Final failed so net and returned are null. incomplete.",
+    "samples": [[0, "40000000000"], [1000, null], [2000, null]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": null, "returned_bytes": null, "incomplete": true }
+  },
+  {
+    "id": "missing-multiple-gaps",
+    "title": "Several gaps, valid final above the baseline",
+    "derivation": "GB 50,null,45,null,null,48,40,null,52. Valid: 50@0,45@2000,48@5000,40@6000,52@8000. L=40 at 6000. peak=10e9. net=50-52=-2e9. returned=52-40=12e9.",
+    "samples": [[0, "50000000000"], [1000, null], [2000, "45000000000"], [3000, null], [4000, null], [5000, "48000000000"], [6000, "40000000000"], [7000, null], [8000, "52000000000"]],
+    "summary": { "peak_bytes": "10000000000", "peak_at_ms": 6000, "net_bytes": "-2000000000", "returned_bytes": "12000000000", "incomplete": true }
+  },
+  {
+    "id": "missing-right-after-baseline",
+    "title": "Gap right after the baseline, then more space",
+    "derivation": "GB 40,null,41. A=L=40 at 0. Z=41. peak=0. net=40-41=-1e9. returned=41-40=1e9. incomplete.",
+    "samples": [[0, "40000000000"], [1000, null], [2000, "41000000000"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-1000000000", "returned_bytes": "1000000000", "incomplete": true }
+  },
+  {
+    "id": "zero-baseline-flat",
+    "title": "A baseline of zero and no change",
+    "derivation": "A=L=Z=0. peak=0 at 0. net=0. returned=0.",
+    "samples": [[0, "0"], [1000, "0"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "0", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "zero-baseline-gap-then-gain",
+    "title": "A baseline of zero, a gap, then 5 bytes",
+    "derivation": "A=L=0 at 0. Z=5. peak=0. net=0-5=-5. returned=5-0=5. incomplete.",
+    "samples": [[0, "0"], [1000, null], [2000, "5"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-5", "returned_bytes": "5", "incomplete": true }
+  }
+]

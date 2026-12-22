@@ -1,0 +1,84 @@
+[
+  {
+    "id": "privacy-unknown-key-is-a-path",
+    "reason": "schema.unknown_field",
+    "why": "Unknown key shaped like a personal file path must not be echoed",
+    "canaries": ["canary_user_qa7", "secret_plan_qa7", "Documents"],
+    "text": "{\"version\":1,\"samples\":[@S0@,@S1@],\"C:\\\\Users\\\\canary_user_qa7\\\\Documents\\\\secret_plan_qa7.txt\":1}"
+  },
+  {
+    "id": "privacy-unknown-key-is-volume-id",
+    "reason": "schema.unknown_field",
+    "why": "Unknown key shaped like a Windows volume identifier",
+    "canaries": ["c0ffee00-0000-4000-8000-0000000qa707", "Volume{"],
+    "text": "{\"version\":1,\"samples\":[@S0@,@S1@],\"\\\\\\\\?\\\\Volume{c0ffee00-0000-4000-8000-0000000qa707}\\\\\":true}"
+  },
+  {
+    "id": "privacy-unknown-value-note",
+    "reason": "schema.unknown_field",
+    "why": "A free-text note in an extra field",
+    "canaries": ["canary_note_qa7"],
+    "text": "{\"version\":1,\"samples\":[@S0@,@S1@],\"note\":\"canary_note_qa7 do not echo\"}"
+  },
+  {
+    "id": "privacy-unknown-sample-field-command-line",
+    "reason": "sample.unknown_field",
+    "why": "A command line in an extra sample field",
+    "canaries": ["canary_secret_qa7", "--token", "canary_app_qa7.exe"],
+    "template": "sample@1",
+    "value": "{\"elapsed_ms\":1000,\"available_bytes\":\"90\",\"cmd\":\"canary_app_qa7.exe --token=canary_secret_qa7\"}"
+  },
+  {
+    "id": "privacy-bytes-string-is-a-label",
+    "reason": "bytes.format",
+    "why": "A volume label where a byte count belongs",
+    "canaries": ["canary_volume_label_qa7"],
+    "template": "bytes@1",
+    "value": "\"canary_volume_label_qa7\""
+  },
+  {
+    "id": "privacy-version-string",
+    "reason": "version.invalid",
+    "why": "Text in the version field",
+    "canaries": ["canary_version_qa7"],
+    "template": "version",
+    "value": "\"canary_version_qa7\""
+  },
+  {
+    "id": "privacy-elapsed-string",
+    "reason": "elapsed.type",
+    "why": "Text in the time field",
+    "canaries": ["canary_elapsed_qa7"],
+    "template": "elapsed@1",
+    "value": "\"canary_elapsed_qa7\""
+  },
+  {
+    "id": "privacy-samples-string",
+    "reason": "samples.not_array",
+    "why": "Text where the sample list belongs",
+    "canaries": ["canary_samples_qa7"],
+    "template": "samples",
+    "value": "\"canary_samples_qa7\""
+  },
+  {
+    "id": "privacy-syntax-error-bare-token",
+    "reason": "syntax",
+    "why": "A bare word after a valid prefix",
+    "canaries": ["canary_owner_qa7"],
+    "text": "{\"version\":1,\"samples\":[@S0@,@S1@],\"owner\":canary_owner_qa7}"
+  },
+  {
+    "id": "privacy-duplicate-unknown-key",
+    "reason": "schema.duplicate_field",
+    "why": "The same unknown key twice (rejected as unknown or duplicate, never echoed)",
+    "canaries": ["canary_dup_qa7"],
+    "text": "{\"version\":1,\"samples\":[@S0@,@S1@],\"canary_dup_qa7\":1,\"canary_dup_qa7\":2}"
+  },
+  {
+    "id": "privacy-invalid-utf8-next-to-canary",
+    "reason": "encoding.utf8",
+    "why": "Invalid byte next to text that must not be echoed",
+    "canaries": ["canary_bytes_qa7"],
+    "latin1": "{\"version\":1,\"samples\":[@S0@,{\"elapsed_ms\":1000,\"available_bytes\":\"canary_bytes_qa7\u00ff\"}]}"
+  }
+]

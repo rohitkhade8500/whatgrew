@@ -1,0 +1,17 @@
+[package]
+name = "whatgrew"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Read-only local disk space session recorder and deterministic replay engine"
+publish = false
+
+[lib]
+name = "whatgrew"
+path = "src/lib.rs"
+
+[[bin]]
+name = "whatgrew"
+path = "src/main.rs"
+
+[dependencies]

@@ -1,0 +1,31 @@
+@font-face{font-family:Geist;src:url(geist.woff2) format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:Inter;src:url(inter.woff2) format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:Mono;src:url(geist-mono.woff2) format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0c0e12;--panel:#14171d;--panel2:#191d24;--text:#f5f7fa;--muted:#a1a9b7;--dim:#858e9b;--border:#ffffff16;--line:#ffffff0f;--accent:#64edc1;--deep:#03241b;--blue:#84aeff;--violet:#b199f8;--amber:#ffbe73;--tint:color-mix(in srgb,var(--accent) 10%,transparent);--hover:#ffffff0c;--radius:14px}
+body{margin:0;font-family:Inter,"Segoe UI",sans-serif;font-size:1rem;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3,h4,p{margin:0}
+h1,h2,h3,h4,.brand{font-family:Geist,Inter,sans-serif;letter-spacing:-.035em;font-weight:570;line-height:1.14}
+a{text-decoration:none;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;padding:0;background:none;font-weight:500}
+button:disabled{opacity:.45;cursor:default}
+a,button,input,select{-webkit-tap-highlight-color:transparent}
+button,a{touch-action:manipulation;transition:background .16s,color .16s,border-color .16s,box-shadow .16s,transform .16s}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+svg.icon{display:inline-block;width:1.14em;height:1.14em;flex-shrink:0;vertical-align:middle}
+.brand{display:inline-flex;align-items:center;gap:9px;font-size:1.3rem;letter-spacing:-.055em;font-weight:640;color:var(--text)}
+.brand img{width:32px;display:block}
+.btn,.ib,.row{display:inline-flex;align-items:center;justify-content:center;gap:.55rem}
+.btn{min-height:40px;padding:0 16px;border-radius:9px;background:var(--panel2);border:1px solid var(--border);font-size:.89rem;white-space:nowrap;letter-spacing:-.015em;font-weight:530}
+.btn:hover{background:color-mix(in srgb,var(--panel2),var(--text) 6%)}
+.btn.main{background:var(--accent);color:var(--deep);font-weight:620;border-color:transparent}
+.btn.main:hover{background:color-mix(in srgb,var(--accent),white 18%);box-shadow:0 4px 22px var(--tint);transform:translateY(-1px)}
+.btn:active,.btn.main:active,.ib:active{transform:translateY(1px)}
+.ib{width:34px;height:34px;border-radius:8px;color:var(--muted);font-size:1rem;flex:none}
+.ib:hover{background:var(--hover);color:var(--text)}
+.mono{font:400 .8rem Mono,monospace;font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+[hidden]{display:none!important}
+::selection{background:var(--accent);color:var(--deep)}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;scroll-behavior:auto!important;transition:none!important}}

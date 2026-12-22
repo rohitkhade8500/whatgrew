@@ -1,0 +1,76 @@
+[
+  {
+    "id": "normal-spike-recover",
+    "title": "40 -> 16 -> 37 GB",
+    "derivation": "A=40e9, L=16e9 at 30000, Z=37e9. peak=40-16=24e9. net=40-37=3e9. returned=37-16=21e9.",
+    "samples": [[0, "40000000000"], [30000, "16000000000"], [60000, "37000000000"]],
+    "summary": { "peak_bytes": "24000000000", "peak_at_ms": 30000, "net_bytes": "3000000000", "returned_bytes": "21000000000", "incomplete": false }
+  },
+  {
+    "id": "normal-contract-export",
+    "title": "25-sample video export from the shared contract",
+    "derivation": "A=40e9. Lowest value 16.0e9 is sample 18 at 18*30000=540000. Z=37.0e9. peak=24e9, net=3e9, returned=21e9.",
+    "samples": [
+      [0, "40000000000"], [30000, "39700000000"], [60000, "39000000000"], [90000, "37700000000"], [120000, "36300000000"],
+      [150000, "35800000000"], [180000, "35600000000"], [210000, "34400000000"], [240000, "31600000000"], [270000, "29200000000"],
+      [300000, "28500000000"], [330000, "28800000000"], [360000, "27300000000"], [390000, "23500000000"], [420000, "21200000000"],
+      [450000, "20400000000"], [480000, "20800000000"], [510000, "17500000000"], [540000, "16000000000"], [570000, "17300000000"],
+      [600000, "22500000000"], [630000, "30600000000"], [660000, "34800000000"], [690000, "36900000000"], [720000, "37000000000"]
+    ],
+    "summary": { "peak_bytes": "24000000000", "peak_at_ms": 540000, "net_bytes": "3000000000", "returned_bytes": "21000000000", "incomplete": false }
+  },
+  {
+    "id": "normal-doc-project-build",
+    "title": "Project build row of the shared examples table",
+    "derivation": "A=26e9, L=11.8e9 at 300000 (peak 14.2), Z=18.8e9. peak=14.2e9. net=26-18.8=7.2e9. returned=18.8-11.8=7.0e9.",
+    "samples": [[0, "26000000000"], [120000, "22000000000"], [300000, "11800000000"], [420000, "15000000000"], [600000, "18800000000"]],
+    "summary": { "peak_bytes": "14200000000", "peak_at_ms": 300000, "net_bytes": "7200000000", "returned_bytes": "7000000000", "incomplete": false }
+  },
+  {
+    "id": "normal-doc-runaway-logs",
+    "title": "Runaway logs row of the shared examples table",
+    "derivation": "A=22e9, L=3.8e9 at 345000 (peak 18.2), Z=4.2e9. peak=18.2e9. net=22-4.2=17.8e9. returned=4.2-3.8=0.4e9.",
+    "samples": [[0, "22000000000"], [180000, "12000000000"], [345000, "3800000000"], [480000, "4000000000"], [600000, "4200000000"]],
+    "summary": { "peak_bytes": "18200000000", "peak_at_ms": 345000, "net_bytes": "17800000000", "returned_bytes": "400000000", "incomplete": false }
+  },
+  {
+    "id": "normal-monotonic-decline",
+    "title": "Space only falls and the last sample is the lowest",
+    "derivation": "A=100e9, L=40e9 at 3000 (the final sample). peak=60e9. net=100-40=60e9. returned=40-40=0.",
+    "samples": [[0, "100000000000"], [1000, "80000000000"], [2000, "60000000000"], [3000, "40000000000"]],
+    "summary": { "peak_bytes": "60000000000", "peak_at_ms": 3000, "net_bytes": "60000000000", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "normal-two-samples-minimal",
+    "title": "Smallest legal session with 1 ms spacing",
+    "derivation": "A=1000, L=999 at 1. peak=1. net=1000-999=1. returned=0.",
+    "samples": [[0, "1000"], [1, "999"]],
+    "summary": { "peak_bytes": "1", "peak_at_ms": 1, "net_bytes": "1", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "normal-unchanged-drive",
+    "title": "Five identical readings on a quiet drive",
+    "derivation": "A=L=Z=123456789012. peak=0 at the earliest time 0. net=0. returned=0.",
+    "samples": [[0, "123456789012"], [1000, "123456789012"], [2000, "123456789012"], [3000, "123456789012"], [4000, "123456789012"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "0", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "normal-elapsed-max-safe",
+    "title": "Timestamp at the largest allowed integer",
+    "derivation": "A=100, L=50 at 9007199254740991. peak=50. net=100-50=50. returned=0.",
+    "samples": [[0, "100"], [9007199254740991, "50"]],
+    "summary": { "peak_bytes": "50", "peak_at_ms": 9007199254740991, "net_bytes": "50", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "normal-live-like-15s",
+    "title": "16 jittered readings over 15 seconds, final at the deadline",
+    "derivation": "GB values 250,249,247,244,240,238,238,241,245,246,243,239,236,236,237,239. L=236 first at index 12 (t=12000; index 13 ties). Z=239. peak=14e9. net=250-239=11e9. returned=239-236=3e9.",
+    "samples": [
+      [0, "250000000000"], [1002, "249000000000"], [2001, "247000000000"], [3005, "244000000000"], [4003, "240000000000"],
+      [5000, "238000000000"], [6004, "238000000000"], [7001, "241000000000"], [8002, "245000000000"], [9006, "246000000000"],
+      [10001, "243000000000"], [11003, "239000000000"], [12000, "236000000000"], [13007, "236000000000"], [14002, "237000000000"],
+      [15000, "239000000000"]
+    ],
+    "summary": { "peak_bytes": "14000000000", "peak_at_ms": 12000, "net_bytes": "11000000000", "returned_bytes": "3000000000", "incomplete": false }
+  }
+]

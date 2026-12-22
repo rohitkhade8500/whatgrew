@@ -1,0 +1,65 @@
+[
+  {
+    "id": "spike-recovers-above-start",
+    "title": "40 -> 16 -> 16 -> 42 GB (shared acceptance case)",
+    "derivation": "A=40e9, L=16e9 first at 1000 (2000 ties). Z=42e9. peak=24e9. net=40-42=-2e9. returned=42-16=26e9. Check: 26e9-2e9=24e9.",
+    "samples": [[0, "40000000000"], [1000, "16000000000"], [2000, "16000000000"], [3000, "42000000000"]],
+    "summary": { "peak_bytes": "24000000000", "peak_at_ms": 1000, "net_bytes": "-2000000000", "returned_bytes": "26000000000", "incomplete": false }
+  },
+  {
+    "id": "spike-fully-returns",
+    "title": "50 -> 20 -> 50 GB",
+    "derivation": "A=50e9, L=20e9 at 5000, Z=50e9. peak=30e9. net=0 (canonical \"0\"). returned=30e9.",
+    "samples": [[0, "50000000000"], [5000, "20000000000"], [10000, "50000000000"]],
+    "summary": { "peak_bytes": "30000000000", "peak_at_ms": 5000, "net_bytes": "0", "returned_bytes": "30000000000", "incomplete": false }
+  },
+  {
+    "id": "spike-second-is-deeper",
+    "title": "Two spikes, the second one is lower and does not fully recover",
+    "derivation": "GB 60,50,60,30,60,45. L=30 at 3000. Z=45. peak=30e9. net=60-45=15e9. returned=45-30=15e9.",
+    "samples": [[0, "60000000000"], [1000, "50000000000"], [2000, "60000000000"], [3000, "30000000000"], [4000, "60000000000"], [5000, "45000000000"]],
+    "summary": { "peak_bytes": "30000000000", "peak_at_ms": 3000, "net_bytes": "15000000000", "returned_bytes": "15000000000", "incomplete": false }
+  },
+  {
+    "id": "spike-first-is-deeper",
+    "title": "Two spikes, the first one is lower",
+    "derivation": "GB 60,20,55,35,58. L=20 at 1000. Z=58. peak=40e9. net=60-58=2e9. returned=58-20=38e9. Check: 38e9+2e9=40e9.",
+    "samples": [[0, "60000000000"], [1000, "20000000000"], [2000, "55000000000"], [3000, "35000000000"], [4000, "58000000000"]],
+    "summary": { "peak_bytes": "40000000000", "peak_at_ms": 1000, "net_bytes": "2000000000", "returned_bytes": "38000000000", "incomplete": false }
+  },
+  {
+    "id": "spike-one-sample-dip",
+    "title": "A single low reading between flat readings",
+    "derivation": "GB 10,10,1,10,10. L=1e9 at 2000. Z=10e9. peak=9e9. net=0. returned=9e9.",
+    "samples": [[0, "10000000000"], [1000, "10000000000"], [2000, "1000000000"], [3000, "10000000000"], [4000, "10000000000"]],
+    "summary": { "peak_bytes": "9000000000", "peak_at_ms": 2000, "net_bytes": "0", "returned_bytes": "9000000000", "incomplete": false }
+  },
+  {
+    "id": "negative-net-monotonic-gain",
+    "title": "Free space only grows: 10 -> 12 -> 15 GB",
+    "derivation": "A=10e9 is also L (baseline included) at 0. peak=0. net=10-15=-5e9. returned=15-10=5e9.",
+    "samples": [[0, "10000000000"], [1000, "12000000000"], [2000, "15000000000"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-5000000000", "returned_bytes": "5000000000", "incomplete": false }
+  },
+  {
+    "id": "negative-net-dip-then-gain",
+    "title": "20 -> 15 -> 30 GB",
+    "derivation": "A=20e9, L=15e9 at 1000, Z=30e9. peak=5e9. net=20-30=-10e9. returned=30-15=15e9. Check: 15e9-10e9=5e9.",
+    "samples": [[0, "20000000000"], [1000, "15000000000"], [2000, "30000000000"]],
+    "summary": { "peak_bytes": "5000000000", "peak_at_ms": 1000, "net_bytes": "-10000000000", "returned_bytes": "15000000000", "incomplete": false }
+  },
+  {
+    "id": "negative-net-gain-then-partial-drop",
+    "title": "10 -> 30 -> 12 GB: never below the baseline",
+    "derivation": "A=10e9 is L at 0. Z=12e9. peak=0. net=10-12=-2e9. returned=12-10=2e9, which exceeds the peak of 0.",
+    "samples": [[0, "10000000000"], [1000, "30000000000"], [2000, "12000000000"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-2000000000", "returned_bytes": "2000000000", "incomplete": false }
+  },
+  {
+    "id": "negative-net-zero-baseline-gain",
+    "title": "Valid zero baseline, then space appears",
+    "derivation": "A=0=L at 0. Z=250. peak=0. net=0-250=-250. returned=250-0=250.",
+    "samples": [[0, "0"], [1000, "100"], [2000, "250"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-250", "returned_bytes": "250", "incomplete": false }
+  }
+]

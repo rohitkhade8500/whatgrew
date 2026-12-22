@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bg: #f6f8fa;
+  --panel: #ffffff;
+  --panel-alt: #f0f3f6;
+  --text: #141d26;
+  --muted: #556170;
+  --dim: #626c7a;
+  --border: rgba(20, 37, 60, 0.12);
+  --grid: rgba(20, 37, 60, 0.08);
+  --accent: #047e64;
+  --accent-ink: #ffffff;
+  --accent-tint: rgba(4, 126, 100, 0.11);
+  --warn: #8a4b00;
+  --warn-bg: rgba(162, 87, 0, 0.09);
+  --danger: #b42318;
+  --danger-bg: rgba(180, 35, 24, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0e12;
+    --panel: #14171d;
+    --panel-alt: #1c2028;
+    --text: #f0f2f6;
+    --muted: #a1a9b7;
+    --dim: #858e9b;
+    --border: rgba(255, 255, 255, 0.1);
+    --grid: rgba(255, 255, 255, 0.07);
+    --accent: #64edc1;
+    --accent-ink: #03241b;
+    --accent-tint: rgba(100, 237, 193, 0.12);
+    --warn: #ffbe73;
+    --warn-bg: rgba(255, 190, 115, 0.1);
+    --danger: #fca5a5;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-num {
+  font-family: "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+dialog::backdrop {
+  background: rgba(10, 12, 16, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

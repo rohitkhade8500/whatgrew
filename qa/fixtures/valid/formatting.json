@@ -1,0 +1,34 @@
+[
+  {
+    "id": "format-minified-no-newline",
+    "title": "Minified document without a final newline",
+    "derivation": "A=100, L=Z=60 at 10. peak=40. net=40. returned=0.",
+    "inputRaw": "{\"version\":1,\"samples\":[{\"elapsed_ms\":0,\"available_bytes\":\"100\"},{\"elapsed_ms\":10,\"available_bytes\":\"60\"}]}",
+    "samples": [[0, "100"], [10, "60"]],
+    "summary": { "peak_bytes": "40", "peak_at_ms": 10, "net_bytes": "40", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "format-crlf-tabs-reordered-keys",
+    "title": "CRLF line ends, tabs, and keys in reverse order",
+    "derivation": "A=200, L=150 at 10, Z=180. peak=50. net=200-180=20. returned=180-150=30. Key order must not matter.",
+    "inputRaw": "{\r\n\t\"samples\": [\r\n\t\t{ \"available_bytes\": \"200\", \"elapsed_ms\": 0 },\r\n\t\t{ \"available_bytes\": \"150\", \"elapsed_ms\": 10 },\r\n\t\t{ \"available_bytes\": \"180\", \"elapsed_ms\": 20 }\r\n\t],\r\n\t\"version\": 1\r\n}\r\n",
+    "samples": [[0, "200"], [10, "150"], [20, "180"]],
+    "summary": { "peak_bytes": "50", "peak_at_ms": 10, "net_bytes": "20", "returned_bytes": "30", "incomplete": false }
+  },
+  {
+    "id": "format-escaped-digit-string",
+    "title": "Digits written as JSON unicode escapes",
+    "derivation": "\\u0031\\u0030\\u0030 decodes to the canonical string 100, and \\u0036\\u0030 to 60. A=100, L=Z=60. peak=40. net=40. returned=0. Output holds the decoded strings.",
+    "inputRaw": "{\"version\":1,\"samples\":[{\"elapsed_ms\":0,\"available_bytes\":\"\\u0031\\u0030\\u0030\"},{\"elapsed_ms\":5,\"available_bytes\":\"\\u0036\\u0030\"}]}",
+    "samples": [[0, "100"], [5, "60"]],
+    "summary": { "peak_bytes": "40", "peak_at_ms": 5, "net_bytes": "40", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "format-surrounding-whitespace",
+    "title": "Blank lines and spaces around the document",
+    "derivation": "A=7, L=3 at 1, Z=9. peak=4. net=7-9=-2. returned=9-3=6.",
+    "inputRaw": "  \n\n {\"version\": 1, \"samples\": [ {\"elapsed_ms\": 0, \"available_bytes\": \"7\"}, {\"elapsed_ms\": 1, \"available_bytes\": \"3\"}, {\"elapsed_ms\": 2, \"available_bytes\": \"9\"} ] } \n\n  ",
+    "samples": [[0, "7"], [1, "3"], [2, "9"]],
+    "summary": { "peak_bytes": "4", "peak_at_ms": 1, "net_bytes": "-2", "returned_bytes": "6", "incomplete": false }
+  }
+]

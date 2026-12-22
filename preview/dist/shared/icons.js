@@ -1,0 +1,45 @@
+const shapes={
+  activity:'M2 12h5l3-8 4 16 3-8h5',
+  grid:'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z',
+  history:'M3.5 10A9 9 0 1 1 5 18M3 4v6h6M12 7v5l3 2',
+  compare:'M3 5h7v14H3zM14 5h7v14h-7z',
+  record:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  bell:'M8 19a4 4 0 0 0 8 0M4 17h16l-2-4V9a6 6 0 1 0-12 0v4z',
+  settings:'M9.6 3.4 10 2h4l.6 2.5 2.4 1.4 2.5-.6 2 3.4-1.8 2v2.6l1.8 2-2 3.4-2.5-.6-2.4 1.4L14 22h-4l-.6-2.5L7 18.1l-2.5.6-2-3.4 1.8-2v-2.6l-1.8-2 2-3.4 2.5.6 2.4-1.4zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  sun:'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+  moon:'M20.8 14.5A9 9 0 0 1 9.5 3.2a9 9 0 1 0 11.3 11.3Z',
+  peak:'M2 19 10 5l5 9 3-5 5 10zM7 11l3 2 3-2',
+  returned:'M4 5v6h6M4 11a8 8 0 1 1 2 7',
+  disk:'M3 12 6 5h12l3 7M3 12h18v7H3zM6.5 15.5h.1M10 15.5h.1',
+  share:'M12 15V3m-4 4 4-4 4 4M5 11H4v9h16v-9h-1',
+  folder:'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2.5 9H21',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2',
+  camera:'M3 5h13v14H3zM16 10l6-4v12l-6-4z',
+  film:'M3 9h18v9q0 2-2 2H5q-2 0-2-2ZM3 9 2 5l18-3 1 4zM7 5l3 3m3-4 3 3M10 12l4 2-4 2z',
+  code:'m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18',
+  terminal:'M3 5h18v14H3zM7 9l3 3-3 3m6 0h4',
+  down:'m6 9 6 6 6-6', right:'m9 6 6 6-6 6', close:'m6 6 12 12M18 6 6 18', menu:'M3 6h18M3 12h18M3 18h18',
+  check:'m4 12 5 5L20 6',plus:'M5 12h14M12 5v14',minus:'M4 12h16',
+  play:'M6 4v16l14-8z',pause:'M6 5h4v14H6zM14 5h4v14h-4z',stop:'M5 5h14v14H5z',
+  skip:'M6 5v14l11-7zM19 5v14',back:'M18 5v14L7 12zM5 5v14',
+  copy:'M9 8h12v13H9zM15 5V3H3v13h3',
+  file:'M5 3h10l4 4v14H5zM14 3v6h5M9 13h6M9 17h6',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  shield:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zm-4 10 3 3 5-6',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 7.5h.01',
+  globe:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18',
+  layers:'M2 8 12 3l10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5',
+  expand:'M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5',
+  display:'M3 4h18v13H3zM12 17v3M8 20h8',
+  sliders:'M4 7h6m4 0h6M4 17h10m4 0h2M10 5h4v4h-4zM14 15h4v4h-4z',
+  chart:'M4 4v16h17M7 14l5-5 3 3 5-6',
+  data:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+  archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  star:'m12 2 3 6 7 1-5 5 1.2 7-6.2-3.5L5.8 21 7 14 2 9l7-1z'
+}
+function ico(key) {
+  const fill=['play','pause','stop'].includes(key)?'currentColor':'none'
+  return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.75" fill="'+fill+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+shapes[key]+'"/></svg>'
+}
+function putIcons(root=document){root.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=ico(el.dataset.icon))}

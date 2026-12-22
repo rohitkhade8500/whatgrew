@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "elapsed_ms": 0,
+      "available_bytes": "40000000000"
+    },
+    {
+      "elapsed_ms": 30000,
+      "available_bytes": "39700000000"
+    },
+    {
+      "elapsed_ms": 60000,
+      "available_bytes": "39000000000"
+    },
+    {
+      "elapsed_ms": 90000,
+      "available_bytes": "37700000000"
+    },
+    {
+      "elapsed_ms": 120000,
+      "available_bytes": "36300000000"
+    },
+    {
+      "elapsed_ms": 150000,
+      "available_bytes": "35800000000"
+    },
+    {
+      "elapsed_ms": 180000,
+      "available_bytes": "35600000000"
+    },
+    {
+      "elapsed_ms": 210000,
+      "available_bytes": "34400000000"
+    },
+    {
+      "elapsed_ms": 240000,
+      "available_bytes": "31600000000"
+    },
+    {
+      "elapsed_ms": 270000,
+      "available_bytes": "29200000000"
+    },
+    {
+      "elapsed_ms": 300000,
+      "available_bytes": "28500000000"
+    },
+    {
+      "elapsed_ms": 330000,
+      "available_bytes": "28800000000"
+    },
+    {
+      "elapsed_ms": 360000,
+      "available_bytes": "27300000000"
+    },
+    {
+      "elapsed_ms": 390000,
+      "available_bytes": "23500000000"
+    },
+    {
+      "elapsed_ms": 420000,
+      "available_bytes": "21200000000"
+    },
+    {
+      "elapsed_ms": 450000,
+      "available_bytes": "20400000000"
+    },
+    {
+      "elapsed_ms": 480000,
+      "available_bytes": "20800000000"
+    },
+    {
+      "elapsed_ms": 510000,
+      "available_bytes": "17500000000"
+    },
+    {
+      "elapsed_ms": 540000,
+      "available_bytes": "16000000000"
+    },
+    {
+      "elapsed_ms": 570000,
+      "available_bytes": "17300000000"
+    },
+    {
+      "elapsed_ms": 600000,
+      "available_bytes": "22500000000"
+    },
+    {
+      "elapsed_ms": 630000,
+      "available_bytes": "30600000000"
+    },
+    {
+      "elapsed_ms": 660000,
+      "available_bytes": "34800000000"
+    },
+    {
+      "elapsed_ms": 690000,
+      "available_bytes": "36900000000"
+    },
+    {
+      "elapsed_ms": 720000,
+      "available_bytes": "37000000000"
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "precision-drop-by-one-above-safe",
+    "title": "One-byte drop above Number.MAX_SAFE_INTEGER (2^53-1)",
+    "derivation": "2^53=9007199254740992. A=2^53+1, L=2^53 at 1000, Z=2^53+1. peak=1. net=0. returned=1. A double rounds 2^53+1 down to 2^53 and would report 0.",
+    "samples": [[0, "9007199254740993"], [1000, "9007199254740992"], [2000, "9007199254740993"]],
+    "summary": { "peak_bytes": "1", "peak_at_ms": 1000, "net_bytes": "0", "returned_bytes": "1", "incomplete": false }
+  },
+  {
+    "id": "precision-gain-by-one-above-safe",
+    "title": "One-byte gain above 2^53",
+    "derivation": "A=2^53=L at 0. Z=2^53+1. peak=0. net=9007199254740992-9007199254740993=-1. returned=1.",
+    "samples": [[0, "9007199254740992"], [1000, "9007199254740993"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-1", "returned_bytes": "1", "incomplete": false }
+  },
+  {
+    "id": "precision-crosses-safe-limit",
+    "title": "Readings on both sides of 2^53-1",
+    "derivation": "A=9007199254740991, L=9007199254740990 at 1000, Z=9007199254740992. peak=1. net=991-992=-1. returned=992-990=2.",
+    "samples": [[0, "9007199254740991"], [1000, "9007199254740990"], [2000, "9007199254740992"]],
+    "summary": { "peak_bytes": "1", "peak_at_ms": 1000, "net_bytes": "-1", "returned_bytes": "2", "incomplete": false }
+  },
+  {
+    "id": "precision-mid-1e17",
+    "title": "Eighteen-digit values that differ by one",
+    "derivation": "A=123456789012345678, L=123456789012345677 at 1000, Z=123456789012345679. peak=1. net=678-679=-1. returned=679-677=2.",
+    "samples": [[0, "123456789012345678"], [1000, "123456789012345677"], [2000, "123456789012345679"]],
+    "summary": { "peak_bytes": "1", "peak_at_ms": 1000, "net_bytes": "-1", "returned_bytes": "2", "incomplete": false }
+  },
+  {
+    "id": "precision-distinct-minima-above-safe",
+    "title": "Odd values just above 2^53, where doubles round to even",
+    "derivation": "A=9007199254740995, 9007199254740994@1000, L=9007199254740993@2000, Z=9007199254740995. peak=2 at 2000. net=0. returned=2. Doubles would read 996,994,992,996 and report peak 4.",
+    "samples": [[0, "9007199254740995"], [1000, "9007199254740994"], [2000, "9007199254740993"], [3000, "9007199254740995"]],
+    "summary": { "peak_bytes": "2", "peak_at_ms": 2000, "net_bytes": "0", "returned_bytes": "2", "incomplete": false }
+  },
+  {
+    "id": "u64-max-to-zero-and-back",
+    "title": "From 2^64-1 down to 0 and back",
+    "derivation": "A=18446744073709551615, L=0 at 1000, Z=A. peak=18446744073709551615. net=0. returned=18446744073709551615.",
+    "samples": [[0, "18446744073709551615"], [1000, "0"], [2000, "18446744073709551615"]],
+    "summary": { "peak_bytes": "18446744073709551615", "peak_at_ms": 1000, "net_bytes": "0", "returned_bytes": "18446744073709551615", "incomplete": false }
+  },
+  {
+    "id": "u64-zero-to-max",
+    "title": "From 0 up to 2^64-1: net below -2^63",
+    "derivation": "A=0=L at 0. Z=18446744073709551615. peak=0. net=0-Z=-18446744073709551615, which needs more than 64 signed bits. returned=18446744073709551615.",
+    "samples": [[0, "0"], [1000, "18446744073709551615"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "-18446744073709551615", "returned_bytes": "18446744073709551615", "incomplete": false }
+  },
+  {
+    "id": "u64-max-flat",
+    "title": "Maximum value, no change",
+    "derivation": "A=L=Z=18446744073709551615. peak=0. net=0. returned=0.",
+    "samples": [[0, "18446744073709551615"], [1000, "18446744073709551615"]],
+    "summary": { "peak_bytes": "0", "peak_at_ms": 0, "net_bytes": "0", "returned_bytes": "0", "incomplete": false }
+  },
+  {
+    "id": "u64-max-dip-by-one-and-tie",
+    "title": "2^64-1 -> 2^64-2 -> 2^64-2 -> 2^64-1",
+    "derivation": "A=18446744073709551615, L=18446744073709551614 first at 1000 (2000 ties), Z=A. peak=1. net=0. returned=1.",
+    "samples": [[0, "18446744073709551615"], [1000, "18446744073709551614"], [2000, "18446744073709551614"], [3000, "18446744073709551615"]],
+    "summary": { "peak_bytes": "1", "peak_at_ms": 1000, "net_bytes": "0", "returned_bytes": "1", "incomplete": false }
+  },
+  {
+    "id": "u64-max-final-one-lower",
+    "title": "2^64-1 -> 2^64-2 and stop",
+    "derivation": "A=18446744073709551615, L=Z=18446744073709551614 at 1000. peak=1. net=1. returned=0.",
+    "samples": [[0, "18446744073709551615"], [1000, "18446744073709551614"]],
+    "summary": { "peak_bytes": "1", "peak_at_ms": 1000, "net_bytes": "1", "returned_bytes": "0", "incomplete": false }
+  }
+]
