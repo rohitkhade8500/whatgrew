@@ -19,6 +19,8 @@ export const LIMITS = Object.freeze({
 const UINT = /^(0|[1-9][0-9]*)$/; // canonical unsigned decimal
 const TOP_V1 = ['version', 'samples'];
 const TOP_V2 = ['version', 'samples', 'folders'];
+const TOP_V3 = ['version', 'folder_metric', 'samples', 'folders', 'watched_allocated_bytes'];
+const FOLDER_METRIC_V3 = 'allocated_unique';
 const OBS_FIELDS = ['started_ms', 'finished_ms', 'bytes', 'files', 'unreadable_dirs', 'cloud_only_files', 'complete'];
 const reject = (reason) => ({ ok: false, reason });
 const absBigInt = (n) => (n < 0n ? -n : n);
@@ -88,14 +90,16 @@ function readTopLevel(root) {
   }
   const versionNode = fields.get('version');
   const version =
-    versionNode && versionNode.type === 'number' && (versionNode.lexeme === '1' || versionNode.lexeme === '2')
+    versionNode &&
+    versionNode.type === 'number' &&
+    (versionNode.lexeme === '1' || versionNode.lexeme === '2' || versionNode.lexeme === '3')
       ? Number(versionNode.lexeme)
       : null;
-  const allowedKeys = version === 1 ? TOP_V1 : TOP_V2;
+  const allowedKeys = version === 1 ? TOP_V1 : version === 2 ? TOP_V2 : TOP_V3;
   for (const key of fields.keys()) {
     if (!allowedKeys.includes(key)) return { reason: 'schema.unknown_field' };
   }
-  const requiredKeys = version === 2 ? TOP_V2 : TOP_V1;
+  const requiredKeys = version === 3 ? TOP_V3 : version === 2 ? TOP_V2 : TOP_V1;
   for (const key of requiredKeys) {
     if (!fields.has(key)) return { reason: 'schema.missing_field' };
   }
@@ -145,6 +149,7 @@ function readFolders(list) {
       }
       if (!completeNode.value && bytesValue.value !== null) return { reason: 'obs.bytes_while_incomplete' };
       if (completeNode.value && bytesValue.value === null) return { reason: 'obs.null_while_complete' };
+      if (completeNode.value && unreadableDirs.value > 0) return { reason: 'obs.unreadable_while_complete' };
       observations.push({
         started_ms: started.value,
         finished_ms: finished.value,
@@ -201,7 +206,55 @@ export function validateReplay(bytes) {
 
   const folders = readFolders(top.fields.get('folders'));
   if (folders.reason) return reject(folders.reason);
-  return { ok: true, session: { version: 2, samples, folders: folders.folders } };
+  if (top.version === 2) return { ok: true, session: { version: 2, samples, folders: folders.folders } };
+
+  const metricNode = top.fields.get('folder_metric');
+  if (metricNode.type !== 'string' || metricNode.value !== FOLDER_METRIC_V3) {
+    return reject('folder_metric.invalid');
+  }
+  const unionNode = top.fields.get('watched_allocated_bytes');
+  if (unionNode.type !== 'array') return reject('watched_allocated.not_array');
+  const batchCount = unionNode.items.length;
+  if (batchCount < LIMITS.minObservations) return reject('watched_allocated.count_low');
+  if (batchCount > LIMITS.maxObservations) return reject('watched_allocated.count_high');
+  for (const folder of folders.folders) {
+    if (folder.observations.length !== batchCount) return reject('watched_allocated.length_mismatch');
+  }
+
+  const watched = [];
+  for (let k = 0; k < batchCount; k++) {
+    const val = readBytes(unionNode.items[k], 'watched_allocated_bytes');
+    if (val.reason) return reject(val.reason);
+    const anyIncomplete = folders.folders.some((f) => !f.observations[k].complete);
+    if (anyIncomplete) {
+      if (val.value !== null) return reject('watched_allocated.nonnull_while_incomplete');
+      watched.push(null);
+      continue;
+    }
+    if (val.value === null) return reject('watched_allocated.null_while_complete');
+    const unionBig = BigInt(val.value);
+    let maxBytes = 0n;
+    let sumBytes = 0n;
+    for (const f of folders.folders) {
+      const b = BigInt(f.observations[k].bytes);
+      if (b > maxBytes) maxBytes = b;
+      sumBytes += b;
+    }
+    if (unionBig < maxBytes || unionBig > sumBytes) {
+      return reject('watched_allocated.out_of_bounds');
+    }
+    watched.push(val.value);
+  }
+  return {
+    ok: true,
+    session: {
+      version: 3,
+      folder_metric: FOLDER_METRIC_V3,
+      samples,
+      folders: folders.folders,
+      watched_allocated_bytes: watched,
+    },
+  };
 }
 
 // Measurement table from docs/session-contract.md, in BigInt.
@@ -267,7 +320,40 @@ export function summarizeV2(samples, folders) {
   return { ...volume, folders: folderSummaries, unexplained_final_bytes: unexplained };
 }
 
+// v3 summary rules from contracts/README.md ("Session format v3"), in BigInt.
+export function summarizeV3(samples, folders, watchedAllocatedBytes) {
+  const baseV2 = summarizeV2(samples, folders);
+  const firstUnion = watchedAllocatedBytes[0];
+  const lastUnion = watchedAllocatedBytes.at(-1);
+  const watchedFinalChange =
+    firstUnion !== null && lastUnion !== null ? (BigInt(lastUnion) - BigInt(firstUnion)).toString() : null;
+  const unexplained =
+    baseV2.net_bytes !== null && watchedFinalChange !== null
+      ? (BigInt(baseV2.net_bytes) - BigInt(watchedFinalChange)).toString()
+      : null;
+  return {
+    peak_bytes: baseV2.peak_bytes,
+    peak_at_ms: baseV2.peak_at_ms,
+    net_bytes: baseV2.net_bytes,
+    returned_bytes: baseV2.returned_bytes,
+    incomplete: baseV2.incomplete,
+    folders: baseV2.folders,
+    watched_final_change_bytes: watchedFinalChange,
+    unexplained_final_bytes: unexplained,
+  };
+}
+
 export function expectedResult(session) {
+  if (session.version === 3) {
+    return {
+      version: 3,
+      folder_metric: session.folder_metric,
+      samples: session.samples,
+      folders: session.folders,
+      watched_allocated_bytes: session.watched_allocated_bytes,
+      summary: summarizeV3(session.samples, session.folders, session.watched_allocated_bytes),
+    };
+  }
   if (session.version === 2) {
     return { version: 2, samples: session.samples, folders: session.folders, summary: summarizeV2(session.samples, session.folders) };
   }

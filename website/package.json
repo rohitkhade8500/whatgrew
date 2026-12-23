@@ -1,0 +1,21 @@
+{
+  "name": "whatgrew-website",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "generate-demo": "node scripts/generate-demo-data.mjs",
+    "predev": "npm run generate-demo",
+    "dev": "vite",
+    "prebuild": "npm run generate-demo",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "pretest": "npm run generate-demo",
+    "test": "node --test test/demo.test.ts test/timeline.test.ts test/verify-output.test.mjs",
+    "verify:subpath": "node scripts/verify-subpath.mjs"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}

@@ -5,12 +5,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use whatgrew::{
-    record_session, record_session_with_folders, record_session_with_observer,
-    record_session_with_stop, validate_watched_folders, CancelToken, Cancellation, Clock,
-    CoreError, FolderScanner, RawSample, SampleObserver, SampleReadError, ScanBudget, ScanOutcome,
-    ScanStatusObserver, SessionDocument, SessionSummary, StopToken, ThreadedVolumeProvider,
-    VolumeError, VolumeId, VolumeProvider, VolumeReading, LOW_POINT_SCAN_DROP_BYTES,
-    MAX_ELAPSED_MS,
+    record_session, record_session_with_folders, record_session_with_folders_v3,
+    record_session_with_observer, record_session_with_stop, validate_watched_folders, CancelToken,
+    Cancellation, Clock, CoreError, FolderScanner, RawSample, SampleObserver, SampleReadError,
+    ScanBatchOutcome, ScanBudget, ScanOutcome, ScanStatusObserver, SessionDocument, SessionSummary,
+    StopToken, ThreadedVolumeProvider, VolumeError, VolumeId, VolumeProvider, VolumeReading,
+    LOW_POINT_SCAN_DROP_BYTES, MAX_ELAPSED_MS,
 };
 
 const BASE_WALL_MS: i128 = 1_700_000_000_000;
@@ -1312,12 +1312,371 @@ fn abnormal_volume_end_skips_end_scan_and_appends_incomplete_observation() {
         assert!(obs[0].complete, "{tag}");
         assert!(!obs[1].complete, "{tag}");
         assert_eq!(obs[1].bytes, None, "{tag}");
+        assert_eq!(
+            obs[1].unreadable_dirs, 0,
+            "do not manufacture unreadable_dirs for {tag}"
+        );
         assert_eq!(obs[1].started_ms, 2_000, "{tag}");
         assert_eq!(obs[1].finished_ms, 2_000, "{tag}");
         assert_eq!(v2.summary.folders[0].final_change_bytes, None, "{tag}");
         assert_eq!(v2.summary.unexplained_final_bytes, None, "{tag}");
         assert!(v2.summary.incomplete, "{tag}");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+struct ScriptedBatchScanner {
+    batches: Arc<Mutex<VecDeque<ScanBatchOutcome>>>,
+}
+
+impl whatgrew::BatchFolderScanner for ScriptedBatchScanner {
+    fn scan_batch(
+        &mut self,
+        _paths: &[std::path::PathBuf],
+        _budget: ScanBudget,
+        cancel: &dyn Cancellation,
+        _clock_ms: &dyn Fn() -> u64,
+    ) -> Result<ScanBatchOutcome, CoreError> {
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        Ok(self.batches.lock().unwrap().pop_front().unwrap())
+    }
+}
+
+#[test]
+fn record_session_with_folders_v3_emits_union_and_handles_stop_and_drive_loss() {
+    let (dir, folders) = one_temp_validated_folder("v3_sched");
+    let cancel = CancelToken::new();
+    let stop = StopToken::new();
+    let mut clock = FakeClock::with_wakes(&[1_000]);
+    let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 10_000, vec![Ok(4_880)]);
+    let batches = Arc::new(Mutex::new(VecDeque::from([
+        ScanBatchOutcome {
+            observations: vec![whatgrew::FolderObservation {
+                started_ms: 0,
+                finished_ms: 10,
+                bytes: Some(0),
+                files: 0,
+                unreadable_dirs: 0,
+                cloud_only_files: 0,
+                complete: true,
+            }],
+            union_bytes: Some(0),
+        },
+        ScanBatchOutcome {
+            observations: vec![whatgrew::FolderObservation {
+                started_ms: 990,
+                finished_ms: 1_000,
+                bytes: Some(4_096),
+                files: 1,
+                unreadable_dirs: 0,
+                cloud_only_files: 0,
+                complete: true,
+            }],
+            union_bytes: Some(4_096),
+        },
+    ])));
+    let mut sample_obs = RecordingObserver { seen: Vec::new() };
+    let mut scan_status = StatusRecorder { states: Vec::new() };
+
+    let doc = record_session_with_folders_v3(
+        1,
+        &mut clock,
+        &mut volume,
+        &cancel,
+        &stop,
+        &mut sample_obs,
+        &folders,
+        ScriptedBatchScanner { batches },
+        ScanBudget::default(),
+        Arc::new(|| 0),
+        &mut scan_status,
+    )
+    .unwrap();
+    let SessionDocument::V3(v3) = doc else {
+        panic!("expected v3 document");
+    };
+    assert_eq!(v3.version, 3);
+    assert_eq!(v3.folder_metric, "allocated_unique");
+    assert_eq!(v3.watched_allocated_bytes, vec![Some(0), Some(4_096)]);
+    assert_eq!(v3.summary.watched_final_change_bytes, Some(4_096));
+    assert_eq!(v3.summary.unexplained_final_bytes, Some(1_024));
+
+    // DriveLost produces unreadable_dirs == 0 and union == None.
+    let mut clock2 = FakeClock::with_wakes(&[1_000, 2_000]);
+    let mut volume2 = FakeVolume::ok(
+        r"\\?\Volume{sched}\",
+        10_000,
+        vec![Ok(9_000), Err(SampleReadError::DriveLost)],
+    );
+    let batches2 = Arc::new(Mutex::new(VecDeque::from([ScanBatchOutcome {
+        observations: vec![whatgrew::FolderObservation {
+            started_ms: 0,
+            finished_ms: 10,
+            bytes: Some(0),
+            files: 0,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        }],
+        union_bytes: Some(0),
+    }])));
+    let mut sample_obs2 = RecordingObserver { seen: Vec::new() };
+    let mut scan_status2 = StatusRecorder { states: Vec::new() };
+    let doc2 = record_session_with_folders_v3(
+        5,
+        &mut clock2,
+        &mut volume2,
+        &cancel,
+        &stop,
+        &mut sample_obs2,
+        &folders,
+        ScriptedBatchScanner { batches: batches2 },
+        ScanBudget::default(),
+        Arc::new(|| 0),
+        &mut scan_status2,
+    )
+    .unwrap();
+    let SessionDocument::V3(v3_lost) = doc2 else {
+        panic!("expected v3 document on drive loss");
+    };
+    assert_eq!(v3_lost.watched_allocated_bytes.last(), Some(&None));
+    assert_eq!(
+        v3_lost.folders[0]
+            .observations
+            .last()
+            .unwrap()
+            .unreadable_dirs,
+        0
+    );
+    assert_eq!(v3_lost.summary.watched_final_change_bytes, None);
+    assert_eq!(v3_lost.summary.unexplained_final_bytes, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn maps_unix_volume_errors_without_sampling() {
+    struct RejectingVolume {
+        err: VolumeError,
+        sample_calls: usize,
+    }
+    impl VolumeProvider for RejectingVolume {
+        fn read_baseline(&mut self) -> Result<VolumeReading, VolumeError> {
+            Err(self.err)
+        }
+        fn read_sample(&mut self, _expected_id: &VolumeId) -> Result<u64, SampleReadError> {
+            self.sample_calls += 1;
+            Err(SampleReadError::DriveLost)
+        }
+    }
+
+    let cancel = CancelToken::new();
+    for (err, expected) in [
+        (
+            VolumeError::UnsupportedFilesystem,
+            CoreError::UnsupportedFilesystem,
+        ),
+        (VolumeError::InvalidVolumePath, CoreError::InvalidVolumePath),
+        (VolumeError::VolumeChanged, CoreError::VolumeChanged),
+    ] {
+        let mut clock = FakeClock::new();
+        let mut volume = RejectingVolume {
+            err,
+            sample_calls: 0,
+        };
+        assert_eq!(
+            record_session(5, &mut clock, &mut volume, &cancel),
+            Err(expected)
+        );
+        assert_eq!(volume.sample_calls, 0);
+    }
+}
+
+#[test]
+fn expecting_volume_provider_rejects_volume_swap_before_first_sample() {
+    let expected = VolumeId::new("linux:17:0:1").unwrap();
+    let swapped = VolumeId::new("linux:17:0:2").unwrap();
+    let mut clock = FakeClock::new();
+    let inner = FakeVolume {
+        baseline: Ok(VolumeReading {
+            volume_id: swapped,
+            available_bytes: 5_000,
+        }),
+        steps: VecDeque::new(),
+        expected_id: expected.clone(),
+        sample_calls: 0,
+    };
+    let mut provider = whatgrew::ExpectingVolumeProvider::new(inner, expected);
+    assert_eq!(
+        record_session(5, &mut clock, &mut provider, &CancelToken::new()),
+        Err(CoreError::VolumeChanged)
+    );
+}
+
+#[test]
+fn target_loss_during_scan_or_final_scan_terminates_recording() {
+    struct OutcomeBatchScanner {
+        outcomes: Arc<Mutex<VecDeque<Result<ScanBatchOutcome, CoreError>>>>,
+    }
+
+    impl whatgrew::BatchFolderScanner for OutcomeBatchScanner {
+        fn scan_batch(
+            &mut self,
+            _paths: &[std::path::PathBuf],
+            _budget: ScanBudget,
+            cancel: &dyn Cancellation,
+            _clock_ms: &dyn Fn() -> u64,
+        ) -> Result<ScanBatchOutcome, CoreError> {
+            if cancel.is_cancelled() {
+                return Err(CoreError::Cancelled);
+            }
+            self.outcomes.lock().unwrap().pop_front().unwrap()
+        }
+    }
+
+    let ok_batch = |started_ms: u64, finished_ms: u64, bytes: u64| ScanBatchOutcome {
+        observations: vec![whatgrew::FolderObservation {
+            started_ms,
+            finished_ms,
+            bytes: Some(bytes),
+            files: 1,
+            unreadable_dirs: 0,
+            cloud_only_files: 0,
+            complete: true,
+        }],
+        union_bytes: Some(bytes),
+    };
+
+    // Case 1: target lost during initial scan while the next volume sample succeeds.
+    {
+        let (dir, folders) = one_temp_validated_folder("m9_scan_loss_init");
+        let cancel = CancelToken::new();
+        let stop = StopToken::new();
+        let mut clock = FakeClock::with_wakes(&[1_000, 2_000]);
+        let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 10_000, vec![Ok(9_500), Ok(9_400)]);
+        let outcomes = Arc::new(Mutex::new(VecDeque::from([
+            Err(CoreError::VolumeChanged),
+            Ok(ok_batch(1_990, 2_000, 100)),
+        ])));
+        let mut obs = RecordingObserver { seen: Vec::new() };
+        let mut status = StatusRecorder { states: Vec::new() };
+        let res = record_session_with_folders_v3(
+            2,
+            &mut clock,
+            &mut volume,
+            &cancel,
+            &stop,
+            &mut obs,
+            &folders,
+            OutcomeBatchScanner { outcomes },
+            ScanBudget::default(),
+            Arc::new(|| 50),
+            &mut status,
+        );
+        assert_eq!(res, Err(CoreError::VolumeChanged));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Case 2: target lost only during the final scan after all volume samples succeeded.
+    {
+        let (dir, folders) = one_temp_validated_folder("m9_scan_loss_final");
+        let cancel = CancelToken::new();
+        let stop = StopToken::new();
+        let mut clock = FakeClock::with_wakes(&[1_000]);
+        let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 10_000, vec![Ok(9_500)]);
+        let outcomes = Arc::new(Mutex::new(VecDeque::from([
+            Ok(ok_batch(0, 10, 100)),
+            Err(CoreError::VolumeChanged),
+        ])));
+        let mut obs = RecordingObserver { seen: Vec::new() };
+        let mut status = StatusRecorder { states: Vec::new() };
+        let res = record_session_with_folders_v3(
+            1,
+            &mut clock,
+            &mut volume,
+            &cancel,
+            &stop,
+            &mut obs,
+            &folders,
+            OutcomeBatchScanner { outcomes },
+            ScanBudget::default(),
+            Arc::new(|| 50),
+            &mut status,
+        );
+        assert_eq!(res, Err(CoreError::VolumeChanged));
+        assert_eq!(status.states.last(), Some(&(false, false)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Case 3: target lost during final scan triggered by early Stop.
+    {
+        let (dir, folders) = one_temp_validated_folder("m9_scan_loss_stop");
+        let cancel = CancelToken::new();
+        let stop = StopToken::new();
+        stop.stop();
+        let mut clock = FakeClock::with_wakes(&[100]);
+        let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 10_000, vec![Ok(9_500)]);
+        let outcomes = Arc::new(Mutex::new(VecDeque::from([
+            Ok(ok_batch(0, 10, 100)),
+            Err(CoreError::VolumeChanged),
+        ])));
+        let mut obs = RecordingObserver { seen: Vec::new() };
+        let mut status = StatusRecorder { states: Vec::new() };
+        let res = record_session_with_folders_v3(
+            5,
+            &mut clock,
+            &mut volume,
+            &cancel,
+            &stop,
+            &mut obs,
+            &folders,
+            OutcomeBatchScanner { outcomes },
+            ScanBudget::default(),
+            Arc::new(|| 50),
+            &mut status,
+        );
+        assert_eq!(res, Err(CoreError::VolumeChanged));
+        assert_eq!(status.states.last(), Some(&(false, false)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Case 4: inaccessible watched folder on a healthy target stays recoverable.
+    {
+        let (dir, folders) = one_temp_validated_folder("m9_recoverable_folder_err");
+        let cancel = CancelToken::new();
+        let stop = StopToken::new();
+        let mut clock = FakeClock::with_wakes(&[1_000]);
+        let mut volume = FakeVolume::ok(r"\\?\Volume{sched}\", 10_000, vec![Ok(9_500)]);
+        let outcomes = Arc::new(Mutex::new(VecDeque::from([
+            Err(CoreError::FolderUnreadable),
+            Ok(ok_batch(990, 1_000, 100)),
+        ])));
+        let mut obs = RecordingObserver { seen: Vec::new() };
+        let mut status = StatusRecorder { states: Vec::new() };
+        let doc = record_session_with_folders_v3(
+            1,
+            &mut clock,
+            &mut volume,
+            &cancel,
+            &stop,
+            &mut obs,
+            &folders,
+            OutcomeBatchScanner { outcomes },
+            ScanBudget::default(),
+            Arc::new(|| 50),
+            &mut status,
+        )
+        .unwrap();
+        let SessionDocument::V3(v3) = doc else {
+            panic!("expected v3 document");
+        };
+        assert!(!v3.folders[0].observations[0].complete);
+        assert_eq!(v3.folders[0].observations[0].unreadable_dirs, 0);
+        assert!(v3.folders[0].observations[1].complete);
+        assert_eq!(v3.watched_allocated_bytes, vec![None, Some(100)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

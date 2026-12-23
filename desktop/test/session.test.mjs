@@ -47,7 +47,8 @@ test('invalid wire data cannot reach the chart', () => {
     invalid.samples[0].available_bytes=value
     assert.throws(()=>readSession(invalid),/byte|baseline/i)
   }
-  assert.throws(()=>readSession({...base,version:3}),/version/)
+  assert.throws(()=>readSession({...base,version:4}),/version/)
+  assert.throws(()=>readSession({...base,version:3}),/fields/)
   assert.throws(()=>readSession({...base,version:2}),/fields/)
   assert.throws(()=>readSession({...base,drive:'unrequested field'}),/fields/)
   assert.throws(()=>readSession({...base,summary:{...base.summary,net_bytes:'0'}}),/net_bytes/)
@@ -183,4 +184,119 @@ test('v2 session propagates nulls for incomplete folder observations and rejects
 
   // v1 with folders field rejected.
   assert.throws(() => readSession({...session(['40', '16'], '24', 1, '24', '0', false), folders: []}), /fields/)
+})
+
+test('v3 session computes deduplicated union totals and enforces strict invariants', () => {
+  const mkObs = (started_ms, finished_ms, bytes, extra = {}) => ({
+    started_ms,
+    finished_ms,
+    bytes,
+    files: bytes === null ? 0 : bytes === '0' ? 0 : 1,
+    unreadable_dirs: 0,
+    cloud_only_files: 0,
+    complete: bytes !== null,
+    ...extra,
+  })
+
+  const v3 = {
+    version: 3,
+    folder_metric: 'allocated_unique',
+    samples: [
+      {elapsed_ms: 0, available_bytes: '10000'},
+      {elapsed_ms: 1000, available_bytes: '4880'},
+      {elapsed_ms: 2000, available_bytes: '4880'},
+    ],
+    folders: [
+      {
+        label: 'root-a',
+        observations: [mkObs(0, 10, '0'), mkObs(990, 1010, '4096'), mkObs(1990, 2010, '0')],
+      },
+      {
+        label: 'root-b',
+        observations: [mkObs(10, 20, '0'), mkObs(1010, 1020, '4096'), mkObs(2010, 2020, '4096')],
+      },
+    ],
+    watched_allocated_bytes: ['0', '4096', '4096'],
+    summary: {
+      peak_bytes: '5120',
+      peak_at_ms: 1000,
+      net_bytes: '5120',
+      returned_bytes: '0',
+      incomplete: false,
+      folders: [
+        {peak_change_bytes: '4096', final_change_bytes: '0'},
+        {peak_change_bytes: '4096', final_change_bytes: '4096'},
+      ],
+      watched_final_change_bytes: '4096',
+      unexplained_final_bytes: '1024',
+    },
+  }
+
+  const view = readSession(v3)
+  assert.equal(view.version, 3)
+  assert.equal(view.folderMetric, 'allocated_unique')
+  assert.equal(view.watchedFinalChange, 4096n)
+  assert.equal(view.unexplainedFinal, 1024n)
+  assert.deepEqual(view.watchedAllocatedBytes, [0n, 4096n, 4096n])
+
+  // v2-shaped object with only version changed to 3 fails.
+  assert.throws(
+    () =>
+      readSession({
+        version: 3,
+        samples: v3.samples,
+        folders: v3.folders,
+        summary: {
+          peak_bytes: '5120',
+          peak_at_ms: 1000,
+          net_bytes: '5120',
+          returned_bytes: '0',
+          incomplete: false,
+          folders: v3.summary.folders,
+          unexplained_final_bytes: '1024',
+        },
+      }),
+    /fields/
+  )
+
+  // Wrong folder_metric rejected.
+  const badMetric = structuredClone(v3)
+  badMetric.folder_metric = 'logical'
+  assert.throws(() => readSession(badMetric), /folder_metric/)
+
+  // Union below max or above sum rejected.
+  const tooLow = structuredClone(v3)
+  tooLow.watched_allocated_bytes[1] = '4095'
+  assert.throws(() => readSession(tooLow), /bounds/)
+  const tooHigh = structuredClone(v3)
+  tooHigh.watched_allocated_bytes[1] = '8193'
+  assert.throws(() => readSession(tooHigh), /bounds/)
+
+  // Mismatched observation length rejected.
+  const badLen = structuredClone(v3)
+  badLen.watched_allocated_bytes.pop()
+  assert.throws(() => readSession(badLen), /length|count/i)
+
+  // Null union while complete rejected; non-null union while incomplete rejected.
+  const nullComplete = structuredClone(v3)
+  nullComplete.watched_allocated_bytes[1] = null
+  assert.throws(() => readSession(nullComplete), /null/)
+
+  const nonNullInc = structuredClone(v3)
+  nonNullInc.folders[0].observations[1] = mkObs(990, 1010, null)
+  nonNullInc.summary.folders[0].peak_change_bytes = '0'
+  assert.throws(() => readSession(nonNullInc), /null/)
+
+  // Summary mismatches for watched_final_change_bytes and unexplained_final_bytes rejected.
+  const badWatchedFinal = structuredClone(v3)
+  badWatchedFinal.summary.watched_final_change_bytes = '8192'
+  assert.throws(() => readSession(badWatchedFinal), /watched_final_change_bytes/)
+  const badUnexplained = structuredClone(v3)
+  badUnexplained.summary.unexplained_final_bytes = '0'
+  assert.throws(() => readSession(badUnexplained), /unexplained_final_bytes/)
+
+  // complete=true with unreadable_dirs > 0 rejected in v3.
+  const badUnreadableV3 = structuredClone(v3)
+  badUnreadableV3.folders[0].observations[0].unreadable_dirs = 1
+  assert.throws(() => readSession(badUnreadableV3), /unreadable/)
 })

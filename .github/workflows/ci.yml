@@ -1,11 +1,21 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches:
       - main
       - master
   pull_request:
+  workflow_dispatch:
+    inputs:
+      package_test_builds:
+        description: "Build unsigned, unnotarized test-only packages after windows, ubuntu, macos, and website CI jobs pass"
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   windows:
@@ -27,13 +37,24 @@ jobs:
         run: cargo fmt --manifest-path core/Cargo.toml --check
 
       - name: Lint core
-        run: cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
 
-      - name: Test core
-        run: cargo test --manifest-path core/Cargo.toml
+      - name: Test core (includes native Windows adapter tests)
+        run: cargo test --locked --manifest-path core/Cargo.toml -- --nocapture
 
       - name: Build whatgrew CLI
-        run: cargo build --manifest-path core/Cargo.toml --bin whatgrew
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin whatgrew
+
+      - name: Verify Windows core has zero normal dependencies
+        shell: pwsh
+        run: |
+          $tree = cargo tree --locked --manifest-path core/Cargo.toml -e normal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $lines = @($tree | Where-Object { $_ -and $_.Trim() -ne '' })
+          if ($lines.Count -ne 1) {
+            Write-Error "Expected zero Windows core dependencies, got: $($lines -join '; ')"
+            exit 1
+          }
 
       - name: Install desktop dependencies
         working-directory: desktop
@@ -47,22 +68,33 @@ jobs:
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
 
       - name: Lint src-tauri
-        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Test src-tauri
-        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
       - name: Run Node unit tests
-        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
 
       - name: Run QA acceptance suite
         shell: pwsh
         run: |
           $env:WHATGREW_BIN = (Resolve-Path 'core/target/debug/whatgrew.exe').Path
           node --test qa/acceptance/replay.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run QA harness self-tests
+        run: node --test qa/selftest/harness.test.mjs
+
+      - name: Run QA entrypoint self-tests
+        run: node --test qa/selftest/entrypoint.test.mjs
 
       - name: Run check-core replay integration check
         run: node tools/check-core.mjs
+
+      - name: Build desktop app (no bundle)
+        working-directory: desktop
+        run: npm run tauri build -- --no-bundle --ci
 
   ubuntu:
     runs-on: ubuntu-latest
@@ -76,20 +108,441 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Tauri Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            patchelf \
+            pkg-config
 
       - name: Check core formatting
         run: cargo fmt --manifest-path core/Cargo.toml --check
 
       - name: Lint core
-        run: cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
 
-      - name: Test core
-        run: cargo test --manifest-path core/Cargo.toml
+      - name: Prepare workspace-backed TMPDIR for native Linux tests
+        run: |
+          WG_TMP="${GITHUB_WORKSPACE}/.wg-tmp-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$WG_TMP"
+          FS_TYPE=$(df -PT "$WG_TMP" | awk 'NR==2 {print $2}')
+          echo "WG_TMP_FSTYPE=$FS_TYPE"
+          case "$FS_TYPE" in
+            ext2|ext3|ext4|xfs|btrfs|f2fs|zfs|bcachefs) ;;
+            *)
+              echo "::error::Workspace TMPDIR filesystem '$FS_TYPE' is not a supported local block filesystem"
+              exit 1
+              ;;
+          esac
+          echo "WG_TMPDIR=$WG_TMP" >> "$GITHUB_ENV"
+
+      - name: Test core (includes native Linux adapter tests)
+        env:
+          TMPDIR: ${{ env.WG_TMPDIR }}
+        run: cargo test --locked --manifest-path core/Cargo.toml -- --nocapture
+
+      - name: Clean up workspace-backed TMPDIR
+        if: always()
+        run: |
+          case "${WG_TMPDIR:-}" in
+            "${GITHUB_WORKSPACE}"/.wg-tmp-*)
+              rm -rf "${WG_TMPDIR}"
+              ;;
+          esac
 
       - name: Build whatgrew CLI
-        run: cargo build --manifest-path core/Cargo.toml --bin whatgrew
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin whatgrew
 
-      - name: Run replay QA suite (record is unsupported on Linux)
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check src-tauri formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: Lint src-tauri
+        run: cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test src-tauri
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Run Node unit tests
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run QA acceptance suite
         env:
           WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
         run: node --test qa/acceptance/replay.test.mjs
+
+      - name: Run check-core replay integration check
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node tools/check-core.mjs
+
+      - name: Build desktop app (no bundle)
+        working-directory: desktop
+        run: npm run tauri build -- --no-bundle --ci
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Check core formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
+
+      - name: Lint core
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test core (includes native macOS adapter tests)
+        run: cargo test --locked --manifest-path core/Cargo.toml -- --nocapture
+
+      - name: Build whatgrew CLI
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin whatgrew
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check src-tauri formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: Lint src-tauri
+        run: cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test src-tauri
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Run Node unit tests
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run QA acceptance suite
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node --test qa/acceptance/replay.test.mjs
+
+      - name: Run check-core replay integration check
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node tools/check-core.mjs
+
+      - name: Build desktop app (no bundle)
+        working-directory: desktop
+        run: npm run tauri build -- --no-bundle --ci
+
+  macos-intel-diagnostic:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Record runner architecture and Rust host target
+        run: |
+          echo "RUNNER_OS=${{ runner.os }}"
+          echo "RUNNER_ARCH=${{ runner.arch }}"
+          echo "UNAME_M=$(uname -m)"
+          sw_vers
+          rustc -vV
+
+      - name: Check core formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
+
+      - name: Lint core
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test core (includes native macOS adapter tests)
+        run: cargo test --locked --manifest-path core/Cargo.toml -- --nocapture
+
+      - name: Build whatgrew CLI
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin whatgrew
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check src-tauri formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: Lint src-tauri
+        run: cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test src-tauri
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Run Node unit tests
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run QA acceptance suite
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node --test qa/acceptance/replay.test.mjs
+
+      - name: Run check-core replay integration check
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node tools/check-core.mjs
+
+      - name: Build desktop app (no bundle)
+        working-directory: desktop
+        run: npm run tauri build -- --no-bundle --ci
+
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install website dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Build website (root relative base)
+        working-directory: website
+        run: npm run build
+
+      - name: Test website (demo, timeline, release validation, and dist privacy)
+        working-directory: website
+        run: npm test
+
+      - name: Verify website subpath hosting (SITE_BASE=/whatgrew/)
+        working-directory: website
+        env:
+          SITE_BASE: /whatgrew/
+        run: npm run verify:subpath
+
+  package-windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.package_test_builds == true
+    needs: [windows, ubuntu, macos, website]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Record build start timestamp
+        shell: pwsh
+        run: |
+          $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+          "PKG_START_MS=$ms" >> $env:GITHUB_ENV
+
+      - name: Build unsigned Windows NSIS test installer
+        working-directory: desktop
+        run: npm run tauri build -- --bundles nsis --no-sign --ci -- --locked
+
+      - name: Validate artifact, generate SHA256SUMS and provenance
+        shell: pwsh
+        run: |
+          node tools/verify-packages.mjs `
+            --platform windows-x64 `
+            --bundle-dir desktop/src-tauri/target/release/bundle `
+            --app-binary desktop/src-tauri/target/release/whatgrew-desktop.exe `
+            --require-app-binary `
+            --out-dir dist-packages/windows-x64 `
+            --min-mtime-ms $env:PKG_START_MS `
+            --target x86_64-pc-windows-msvc `
+            --copy-artifacts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/verify-packages.mjs `
+            --verify-sums dist-packages/windows-x64/SHA256SUMS `
+            --dir dist-packages/windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned Windows test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatgrew-0.1.0-windows-x64-unsigned-test-only
+          path: dist-packages/windows-x64/
+          retention-days: 7
+          if-no-files-found: error
+
+  package-linux:
+    if: github.event_name == 'workflow_dispatch' && inputs.package_test_builds == true
+    needs: [windows, ubuntu, macos, website]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Tauri Linux packaging prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            patchelf \
+            pkg-config
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Record build start timestamp
+        run: echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
+
+      - name: Build unsigned Linux DEB and AppImage test packages
+        working-directory: desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm run tauri build -- --bundles deb,appimage --no-sign --ci -- --locked
+
+      - name: Validate artifacts, generate SHA256SUMS and provenance
+        run: |
+          node tools/verify-packages.mjs \
+            --platform linux-x64 \
+            --bundle-dir desktop/src-tauri/target/release/bundle \
+            --out-dir dist-packages/linux-x64 \
+            --min-mtime-ms "$PKG_START_MS" \
+            --target x86_64-unknown-linux-gnu \
+            --copy-artifacts
+          dpkg-deb --field dist-packages/linux-x64/WhatGrew_0.1.0_amd64.deb Package Version Architecture
+          node tools/verify-packages.mjs \
+            --verify-sums dist-packages/linux-x64/SHA256SUMS \
+            --dir dist-packages/linux-x64
+          (cd dist-packages/linux-x64 && sha256sum -c SHA256SUMS)
+
+      - name: Upload unsigned Linux test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatgrew-0.1.0-linux-x64-unsigned-test-only
+          path: dist-packages/linux-x64/
+          retention-days: 7
+          if-no-files-found: error
+
+  package-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.package_test_builds == true
+    needs: [windows, ubuntu, macos, website]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Record runner architecture and build start timestamp
+        run: |
+          case "${{ runner.arch }}" in
+            ARM64)
+              echo "PKG_PLATFORM=macos-arm64" >> "$GITHUB_ENV"
+              echo "PKG_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
+              ;;
+            X64)
+              echo "PKG_PLATFORM=macos-x64" >> "$GITHUB_ENV"
+              echo "PKG_TARGET=x86_64-apple-darwin" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "::error::Unsupported macOS runner architecture: ${{ runner.arch }}"
+              exit 1
+              ;;
+          esac
+          echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
+
+      - name: Build unsigned, unnotarized macOS DMG test package
+        working-directory: desktop
+        run: npm run tauri build -- --bundles dmg --no-sign --ci -- --locked
+
+      - name: Validate artifact, generate SHA256SUMS and provenance
+        run: |
+          node tools/verify-packages.mjs \
+            --platform "$PKG_PLATFORM" \
+            --bundle-dir desktop/src-tauri/target/release/bundle \
+            --out-dir "dist-packages/$PKG_PLATFORM" \
+            --min-mtime-ms "$PKG_START_MS" \
+            --target "$PKG_TARGET" \
+            --copy-artifacts
+          DMG_FILE=$(ls "dist-packages/$PKG_PLATFORM"/*.dmg)
+          hdiutil verify "$DMG_FILE"
+          node tools/verify-packages.mjs \
+            --verify-sums "dist-packages/$PKG_PLATFORM/SHA256SUMS" \
+            --dir "dist-packages/$PKG_PLATFORM"
+          (cd "dist-packages/$PKG_PLATFORM" && shasum -a 256 -c SHA256SUMS)
+
+      - name: Upload unsigned macOS test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatgrew-0.1.0-macos-${{ runner.arch }}-unsigned-test-only
+          path: dist-packages/${{ env.PKG_PLATFORM }}/
+          retention-days: 7
+          if-no-files-found: error

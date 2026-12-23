@@ -1,4 +1,6 @@
+use std::ffi::OsStr;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crate::error::CoreError;
 
@@ -8,6 +10,15 @@ pub const SCHEMA_VERSION: u64 = 1;
 /// Session wire format version for M3 (with watched folder attribution).
 pub const SCHEMA_VERSION_V2: u64 = 2;
 
+/// Session wire format version for M6.2 (allocated unique sizes across watched folders).
+pub const SCHEMA_VERSION_V3: u64 = 3;
+
+/// Exact `folder_metric` value required for session format v3.
+pub const FOLDER_METRIC_ALLOCATED_UNIQUE: &str = "allocated_unique";
+
+/// Explicit per-batch cap on unique multi-link file identities held in memory.
+pub const MAX_DEDUP_IDENTITIES: usize = 1_000_000;
+
 /// Maximum number of watched folders in a v2 session.
 pub const MAX_FOLDERS: usize = 8;
 
@@ -16,6 +27,9 @@ pub const MAX_FOLDER_LABEL_CHARS: usize = 64;
 
 /// Maximum filesystem entries examined per folder scan.
 pub const MAX_SCAN_ENTRIES: u64 = 2_000_000;
+
+/// Maximum directory nesting depth allowed during a folder scan.
+pub const MAX_SCAN_DEPTH: usize = 1_024;
 
 /// Maximum wall/monotonic duration allowed per folder scan in milliseconds.
 pub const MAX_SCAN_DURATION_MS: u64 = 60_000;
@@ -134,18 +148,54 @@ pub struct SessionResultV2 {
     pub summary: SessionSummaryV2,
 }
 
-/// Parsed replay input for either schema version 1 or 2.
+/// Raw session input matching the v3 wire schema (`allocated_unique`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionInputV3 {
+    pub version: u64,
+    pub folder_metric: String,
+    pub samples: Vec<RawSample>,
+    pub folders: Vec<FolderInput>,
+    pub watched_allocated_bytes: Vec<Option<u64>>,
+}
+
+/// Computed v3 session summary using deduplicated union allocation totals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSummaryV3 {
+    pub peak_bytes: u64,
+    pub peak_at_ms: u64,
+    pub net_bytes: Option<i128>,
+    pub returned_bytes: Option<u64>,
+    pub incomplete: bool,
+    pub folders: Vec<FolderSummary>,
+    pub watched_final_change_bytes: Option<i128>,
+    pub unexplained_final_bytes: Option<i128>,
+}
+
+/// Validated v3 session result ready for JSON serialization or in-process use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionResultV3 {
+    pub version: u64,
+    pub folder_metric: String,
+    pub samples: Vec<RawSample>,
+    pub folders: Vec<FolderInput>,
+    pub watched_allocated_bytes: Vec<Option<u64>>,
+    pub summary: SessionSummaryV3,
+}
+
+/// Parsed replay input for schema versions 1, 2, or 3.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionInputDocument {
     V1(SessionInput),
     V2(SessionInputV2),
+    V3(SessionInputV3),
 }
 
-/// Validated session result for either schema version 1 or 2.
+/// Validated session result for schema versions 1, 2, or 3.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionDocument {
     V1(SessionResult),
     V2(SessionResultV2),
+    V3(SessionResultV3),
 }
 
 /// Validates a v2 folder label: 1..=64 Unicode characters, base name only (never a path).
@@ -209,6 +259,44 @@ impl DriveLetter {
 impl fmt::Debug for DriveLetter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("DriveLetter(<redacted>)")
+    }
+}
+
+/// Platform-typed local volume target selected for a live recording.
+///
+/// Intentionally omits `Display` and redacts `Debug` so paths and drive letters cannot leak.
+#[derive(Clone, PartialEq, Eq)]
+pub enum RecordingTarget {
+    WindowsDrive(DriveLetter),
+    UnixPath(PathBuf),
+}
+
+impl RecordingTarget {
+    /// Parses a Unix volume selector path (non-empty, starts with `/`, no NUL bytes).
+    ///
+    /// Selecting a path chooses its containing filesystem only and never authorizes scanning it.
+    pub fn parse_unix_path(raw: &OsStr) -> Result<Self, CoreError> {
+        let bytes = raw.as_encoded_bytes();
+        if bytes.is_empty() || !bytes.starts_with(b"/") || bytes.contains(&0) {
+            return Err(CoreError::InvalidVolumePath);
+        }
+        Ok(Self::UnixPath(PathBuf::from(raw)))
+    }
+
+    pub fn as_unix_path(&self) -> Option<&Path> {
+        match self {
+            Self::UnixPath(path) => Some(path.as_path()),
+            Self::WindowsDrive(_) => None,
+        }
+    }
+}
+
+impl fmt::Debug for RecordingTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WindowsDrive(_) => f.write_str("RecordingTarget::WindowsDrive(<redacted>)"),
+            Self::UnixPath(_) => f.write_str("RecordingTarget::UnixPath(<redacted>)"),
+        }
     }
 }
 
@@ -300,6 +388,25 @@ mod tests {
 
         let drive = DriveLetter::parse("Z:").unwrap();
         assert!(!format!("{drive:?}").contains('Z'));
+
+        let unix = RecordingTarget::parse_unix_path(OsStr::new("/secret/home/path")).unwrap();
+        assert!(!format!("{unix:?}").contains("secret"));
+        assert_eq!(
+            RecordingTarget::parse_unix_path(OsStr::new("")),
+            Err(CoreError::InvalidVolumePath)
+        );
+        assert_eq!(
+            RecordingTarget::parse_unix_path(OsStr::new("relative/path")),
+            Err(CoreError::InvalidVolumePath)
+        );
+        assert_eq!(
+            RecordingTarget::parse_unix_path(OsStr::new("/bad\0path")),
+            Err(CoreError::InvalidVolumePath)
+        );
+        assert_eq!(
+            RecordingTarget::parse_unix_path(OsStr::new("C:\\Windows")),
+            Err(CoreError::InvalidVolumePath)
+        );
     }
 
     #[test]

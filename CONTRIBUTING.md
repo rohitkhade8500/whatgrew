@@ -40,17 +40,25 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml
 cd desktop
 npm run build
 cd ..
-node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs
+node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
 
-# Independent QA acceptance suite
+# Independent QA acceptance suite and self-tests
 $env:WHATGREW_BIN = (Resolve-Path 'core/target/debug/whatgrew.exe').Path
 node --test qa/acceptance/replay.test.mjs
+node --test qa/selftest/harness.test.mjs
+node --test qa/selftest/entrypoint.test.mjs
 
 # End-to-end replay check through the desktop reader
 node tools/check-core.mjs
+
+# Standalone website build, tests, and GitHub Pages subdirectory verification
+npm --prefix website ci
+npm --prefix website run build
+npm --prefix website test
+npm --prefix website run verify:subpath
 ```
 
-On Linux and macOS, `record` is not supported yet; run the `core/` checks, Node tests, and `qa/acceptance/replay.test.mjs` with `WHATGREW_BIN=core/target/debug/whatgrew`.
+On Linux and macOS, run the same checks with `WHATGREW_BIN=core/target/debug/whatgrew` (CLI recording uses `--volume <absolute-local-path>`). Native Linux and macOS CI jobs are configured in `.github/workflows/ci.yml`; verify hosted status on the target platform after pushing.
 
 ## Contract-driven QA rule
 

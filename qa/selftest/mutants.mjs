@@ -1,6 +1,6 @@
 // Deliberate faults for proving that the acceptance suite can fail.
 // Each entry lists case ids that must fail when the stand-in CLI carries that fault.
-import { summarize, summarizeV2 } from '../lib/model.mjs';
+import { summarize, summarizeV2, summarizeV3 } from '../lib/model.mjs';
 
 const absBigInt = (n) => (n < 0n ? -n : n);
 
@@ -17,7 +17,7 @@ export const MUTANTS = {
   'allow-unknown': ['unknown-top-level-number', 'sample-unknown-field', 'privacy-unknown-value-note'],
   'lenient-bytes': ['bytes-leading-zero', 'bytes-plus-prefix', 'bytes-hex', 'bytes-empty-string'],
   'null-baseline': ['bytes-baseline-null', 'bytes-all-null'],
-  'any-version': ['v2-version-3', 'version-string'],
+  'any-version': ['v3-version-4', 'version-string'],
   'equal-times': ['elapsed-repeats-first', 'elapsed-repeated-later'],
   'no-size-limit': ['limit-file-2mib-plus-1', 'limit-file-8mib'],
   'no-sample-limit': ['limit-10001-samples'],
@@ -36,6 +36,12 @@ export const MUTANTS = {
   'v2-missing-null-handling': ['v2-incomplete-first-obs', 'v2-incomplete-last-obs', 'v2-incomplete-middle-obs', 'v2-null-volume-net'],
   'v2-unexplained-sign-flip': ['v2-folders-grow', 'v2-folders-shrink', 'v2-unexplained-negative', 'v2-unexplained-above-2p53'],
   'v2-loose-folder-limit': ['v2-folders-9'],
+  'v2-complete-unreadable': ['v2-obs-unreadable-while-complete'],
+  'v3-sum-instead-of-union': ['v3-shared-hardlink-union', 'v3-shared-hardlink-reversed'],
+  'v3-allow-union-over-sum': ['v3-union-above-sum'],
+  'v3-allow-union-under-max': ['v3-union-below-max'],
+  'v3-allow-mismatched-lengths': ['v3-watched-length-mismatch', 'v3-folder-length-mismatch'],
+  'v3-ignore-folder-metric': ['v3-metric-logical'],
 };
 
 export const LENIENT = {
@@ -47,6 +53,11 @@ export const LENIENT = {
   'no-size-limit': ['size.file'],
   'no-sample-limit': ['samples.count_high'],
   'v2-loose-folder-limit': ['folders.count_high'],
+  'v2-complete-unreadable': ['obs.unreadable_while_complete'],
+  'v3-allow-union-over-sum': ['watched_allocated.out_of_bounds'],
+  'v3-allow-union-under-max': ['watched_allocated.out_of_bounds'],
+  'v3-allow-mismatched-lengths': ['watched_allocated.length_mismatch'],
+  'v3-ignore-folder-metric': ['folder_metric.invalid'],
 };
 
 const withIncomplete = (summary, samples) => ({ ...summary, incomplete: samples.some((s) => s.available_bytes === null) });
@@ -191,4 +202,16 @@ export function computeSummaryV2(mutant, samples, folders) {
     default:
       return { ...good, ...volume };
   }
+}
+
+export function computeSummaryV3(mutant, samples, folders, watchedAllocatedBytes) {
+  const good = summarizeV3(samples, folders, watchedAllocatedBytes);
+  if (mutant === 'v3-sum-instead-of-union') {
+    const firstSum = folders.reduce((s, f) => s + BigInt(f.observations[0].bytes ?? 0), 0n);
+    const lastSum = folders.reduce((s, f) => s + BigInt(f.observations.at(-1).bytes ?? 0), 0n);
+    const watched = (lastSum - firstSum).toString();
+    const unexplained = good.net_bytes === null ? null : (BigInt(good.net_bytes) - (lastSum - firstSum)).toString();
+    return { ...good, watched_final_change_bytes: watched, unexplained_final_bytes: unexplained };
+  }
+  return good;
 }

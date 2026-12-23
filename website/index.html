@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="WhatGrew is a free, open-source desktop app. Record a build, installation or export to see how much disk space it used and what stayed behind."
+    />
+    <meta name="theme-color" content="#0b0d11" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="WhatGrew — Where did your disk space go?" />
+    <meta
+      property="og:description"
+      content="Free, open-source local desktop app. Record a build, installation or export to see peak disk usage, what returned, and what stayed behind."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="WhatGrew — Where did your disk space go?" />
+    <meta
+      name="twitter:description"
+      content="Record a build, installation or export locally and see how much disk space it used and what stayed behind."
+    />
+    <link rel="icon" type="image/png" href="./favicon-32.png" />
+    <title>WhatGrew — Where did your disk space go?</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header" id="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="WhatGrew home">
+          <img src="./icon-128.png" width="24" height="24" alt="" decoding="async" />
+          <span translate="no">WhatGrew</span>
+        </a>
+
+        <nav class="header-nav" aria-label="Primary">
+          <a href="#demo">Demo</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#faq">FAQ</a>
+          <a
+            href="https://github.com/rohitkhade8500/whatgrew"
+            rel="noopener noreferrer"
+          >GitHub</a>
+        </nav>
+
+        <div class="mobile-actions">
+          <a class="mobile-demo-link" href="#demo">Demo</a>
+          <button
+            type="button"
+            class="mobile-menu-btn"
+            id="mobile-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-nav"
+            aria-label="Open navigation menu"
+          >
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 5.5H17M3 10H17M3 14.5H17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation" hidden>
+        <div class="container mobile-nav-inner">
+          <a href="#demo">Demo</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#measurements">Measurements</a>
+          <a href="#availability">Availability</a>
+          <a href="#faq">FAQ</a>
+          <a
+            href="https://github.com/rohitkhade8500/whatgrew"
+            rel="noopener noreferrer"
+          >GitHub</a>
+        </div>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="container">
+          <div class="hero-copy">
+            <h1 id="hero-title">Where did your disk space go?</h1>
+            <p class="hero-subtitle">
+              WhatGrew is a free, open-source desktop app. Record a build, installation or export to see how much disk space it used and what stayed behind.
+            </p>
+            <div class="hero-ctas">
+              <button type="button" class="btn btn-primary" id="hero-replay-btn">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                  <path d="M3 2.2v9.6L11.5 7 3 2.2Z" />
+                </svg>
+                <span>Replay a real session</span>
+              </button>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/rohitkhade8500/whatgrew"
+                rel="noopener noreferrer"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+                </svg>
+                <span>View on GitHub</span>
+              </a>
+            </div>
+          </div>
+
+          <figure class="showcase-figure">
+            <div class="mobile-result-summary" aria-label="Summary of saved 2:36 build recording">
+              <p class="mobile-summary-caption">Real 2:36 build recording (Windows capture)</p>
+              <dl class="mobile-summary-grid">
+                <div class="mobile-summary-cell">
+                  <dt>Peak usage</dt>
+                  <dd class="font-mono is-accent">2.43&nbsp;GB</dd>
+                  <dd class="mobile-summary-sub font-mono">at 1:59</dd>
+                </div>
+                <div class="mobile-summary-cell">
+                  <dt>Returned</dt>
+                  <dd class="font-mono">1.97&nbsp;GB</dd>
+                  <dd class="mobile-summary-sub">from peak</dd>
+                </div>
+                <div class="mobile-summary-cell">
+                  <dt>Still used</dt>
+                  <dd class="font-mono">0.46&nbsp;GB</dd>
+                  <dd class="mobile-summary-sub">at finish</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div class="window-frame">
+              <button
+                type="button"
+                class="image-zoom-trigger"
+                id="hero-zoom-btn"
+                data-zoom-src="./screenshots/result-dark.png"
+                data-zoom-alt="WhatGrew desktop result window in dark theme showing Peak usage 2.43 GB at 1:59, Returned 1.97 GB, Still used 0.46 GB, and folder scan intervals over 2:36"
+                data-zoom-caption="WhatGrew desktop app: session result (dark theme)"
+                aria-label="Enlarge WhatGrew session result screenshot"
+              >
+                <img
+                  id="hero-screenshot"
+                  src="./screenshots/result-dark.png"
+                  width="1218"
+                  height="897"
+                  alt="WhatGrew desktop result window in dark theme showing Peak usage 2.43 GB at 1:59, Returned 1.97 GB, Still used 0.46 GB, and folder scan intervals over 2:36"
+                  decoding="async"
+                  fetchpriority="high"
+                />
+                <span class="zoom-cue" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                    <circle cx="7" cy="7" r="4.5" />
+                    <path d="M10.5 10.5L14 14M7 5v4M5 7h4" />
+                  </svg>
+                  <span>Enlarge</span>
+                </span>
+              </button>
+            </div>
+
+            <figcaption class="showcase-bar">
+              <span class="showcase-note">Real Windows capture · saved 2:36 build session</span>
+              <div class="showcase-actions">
+                <button
+                  type="button"
+                  class="mobile-enlarge-btn"
+                  data-zoom-proxy="hero-zoom-btn"
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="7" cy="7" r="4.5" />
+                    <path d="M10.5 10.5L14 14M7 5v4M5 7h4" />
+                  </svg>
+                  <span>View full screenshot</span>
+                </button>
+
+                <div class="theme-switch" role="group" aria-label="App screenshot theme" data-active-index="0">
+                  <span class="switch-indicator" aria-hidden="true"></span>
+                  <button
+                    type="button"
+                    class="switch-btn is-active"
+                    data-theme-shot="dark"
+                    aria-pressed="true"
+                  >Dark</button>
+                  <button
+                    type="button"
+                    class="switch-btn"
+                    data-theme-shot="light"
+                    aria-pressed="false"
+                  >Light</button>
+                </div>
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section demo-section" id="demo" aria-labelledby="demo-title">
+        <div class="container">
+          <div class="section-head">
+            <h2 id="demo-title">One build peaked at 2.43&nbsp;GB and left 0.46&nbsp;GB behind</h2>
+            <p class="section-lead">
+              Scrub or play back a real 2:36 debug build of WhatGrew. Peak usage hit 2.43&nbsp;GB at 1:59, then 1.97&nbsp;GB returned by the finish. Everything runs locally in your browser from saved changes only.
+            </p>
+            <details class="tech-disclosure">
+              <summary>About this recording format</summary>
+              <p>
+                Captured on Windows as 158 readings over 2 minutes 36 seconds using an earlier v2 session format that counts logical file sizes (hard links can be counted more than once). Raw disk capacity, folder names, paths, and volume identifiers were stripped before building this page.
+              </p>
+            </details>
+          </div>
+
+          <div class="demo-panel">
+            <div class="demo-readouts">
+              <div class="readout-current" aria-label="Selected moment readings">
+                <div class="readout-cell">
+                  <span class="readout-label">Elapsed</span>
+                  <span class="readout-value font-mono" id="demo-elapsed">0:00</span>
+                </div>
+                <div class="readout-cell">
+                  <span class="readout-label">Change from start</span>
+                  <span class="readout-value readout-accent font-mono" id="demo-current-change">0.00 GB</span>
+                </div>
+                <div class="readout-meta" id="demo-moment-meta">Reading 1 of 158 · Baseline</div>
+              </div>
+
+              <div class="readout-totals" aria-label="Final session totals">
+                <div class="readout-cell-compact">
+                  <span class="readout-label">Peak</span>
+                  <span class="readout-small font-mono" id="demo-total-peak">2.43 GB</span>
+                  <span class="readout-sub font-mono" id="demo-total-peak-at">at 1:59</span>
+                </div>
+                <div class="readout-cell-compact">
+                  <span class="readout-label">Returned</span>
+                  <span class="readout-small font-mono" id="demo-total-returned">1.97 GB</span>
+                  <span class="readout-sub">from peak</span>
+                </div>
+                <div class="readout-cell-compact">
+                  <span class="readout-label">Still used</span>
+                  <span class="readout-small font-mono" id="demo-total-net">0.46 GB</span>
+                  <span class="readout-sub">at finish</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="chart-stage">
+              <svg
+                id="demo-chart"
+                class="demo-chart"
+                viewBox="0 0 880 248"
+                role="img"
+                aria-label="Line chart of disk space change from start across 158 readings over 2 minutes 36 seconds, peaking at 2.43 GB at 1 minute 59 seconds and ending at 0.46 GB."
+              ></svg>
+            </div>
+
+            <div class="scrubber-wrap" id="scrubber-wrap">
+              <label class="sr-only" for="demo-scrubber">Scrub through saved session readings</label>
+              <input
+                id="demo-scrubber"
+                class="scrubber"
+                type="range"
+                name="elapsed_ms"
+                autocomplete="off"
+                min="0"
+                max="156860"
+                step="1"
+                value="0"
+                aria-valuemin="0"
+                aria-valuemax="156860"
+                aria-valuenow="0"
+                aria-valuetext="Baseline at 0 seconds, reading 1 of 158: 0.00 GB change from start."
+              />
+              <div class="scrubber-ticks font-mono" id="demo-ticks" aria-hidden="true"></div>
+            </div>
+
+            <div class="demo-controls">
+              <div class="control-group">
+                <button type="button" class="btn btn-primary btn-sm" id="demo-play-btn">
+                  <svg id="demo-play-icon" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                    <path d="M2.5 1.8v8.4L10 6 2.5 1.8Z" />
+                  </svg>
+                  <span id="demo-play-label">Play</span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" id="demo-restart-btn">Restart</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="demo-peak-btn">Jump to peak</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="demo-finish-btn">Jump to finish</button>
+              </div>
+              <span class="playback-note">12× accelerated playback · relative values only</span>
+            </div>
+
+            <div class="demo-summary">
+              <p id="demo-accessible-summary">
+                Saved Windows v2 logical-size recording with 158 readings over 2 minutes 36 seconds. Peak usage reached 2.43 GB at 1 minute 59 seconds. 1.97 GB returned from the peak by the end, leaving 0.46 GB still used.
+              </p>
+              <p class="sr-only" id="demo-live-status" aria-live="polite" aria-atomic="true"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="how-it-works" aria-labelledby="how-title">
+        <div class="container">
+          <div class="section-head">
+            <h2 id="how-title">Three steps, local only</h2>
+            <p class="section-lead">
+              Start WhatGrew right before a task runs. It checks free space without modifying your files, using the network, or staying open in the background.
+            </p>
+          </div>
+
+          <ol class="steps-grid">
+            <li class="step-item">
+              <span class="step-num font-mono">01</span>
+              <h3>Pick a volume</h3>
+              <p>
+                Choose one local drive or volume and set a duration from 1 to 300 seconds. Optionally watch up to 8 folders on that same volume.
+              </p>
+              <button
+                type="button"
+                class="step-shot"
+                data-zoom-src="./screenshots/idle.png"
+                data-zoom-alt="WhatGrew idle screen showing local drive selector, duration input set to 300 seconds, and optional watched folder list"
+                data-zoom-caption="Idle setup screen: select volume, duration (1–300 s), and optional folders"
+                aria-label="Enlarge idle setup screenshot"
+              >
+                <img
+                  src="./screenshots/idle.png"
+                  width="1218"
+                  height="897"
+                  alt="WhatGrew idle screen with drive selector, duration input, and optional watched folder list"
+                  decoding="async"
+                />
+                <span class="zoom-cue zoom-cue-compact" aria-hidden="true">Enlarge</span>
+              </button>
+            </li>
+
+            <li class="step-item">
+              <span class="step-num font-mono">02</span>
+              <h3>Run your task</h3>
+              <p>
+                Start recording before your build, installer, or export. WhatGrew samples free space roughly once a second in read-only mode. Stop early or discard at any time.
+              </p>
+              <button
+                type="button"
+                class="step-shot"
+                data-zoom-src="./screenshots/recording.png"
+                data-zoom-alt="WhatGrew live recording view at 0:55 elapsed with a growing disk usage curve, Discard, and Stop buttons"
+                data-zoom-caption="Live recording view: samples roughly once a second with Stop and Discard"
+                aria-label="Enlarge live recording screenshot"
+              >
+                <img
+                  src="./screenshots/recording.png"
+                  width="1218"
+                  height="897"
+                  alt="WhatGrew live recording view with elapsed time and live disk usage line"
+                  decoding="async"
+                />
+                <span class="zoom-cue zoom-cue-compact" aria-hidden="true">Enlarge</span>
+              </button>
+            </li>
+
+            <li class="step-item">
+              <span class="step-num font-mono">03</span>
+              <h3>See what stayed</h3>
+              <p>
+                When the task finishes, review the largest dip, how much space returned, and what remained behind. Save portable JSON to replay later on Windows, Linux, or macOS.
+              </p>
+              <dl class="step-summary-preview" aria-label="Example session result">
+                <div>
+                  <dt>Peak observed</dt>
+                  <dd class="font-mono">2.43&nbsp;GB · 1:59</dd>
+                </div>
+                <div>
+                  <dt>Space returned</dt>
+                  <dd class="font-mono">1.97&nbsp;GB</dd>
+                </div>
+                <div>
+                  <dt>Still used</dt>
+                  <dd class="font-mono">0.46&nbsp;GB</dd>
+                </div>
+              </dl>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section" id="measurements" aria-labelledby="measurements-title">
+        <div class="container">
+          <div class="split-layout">
+            <div class="split-aside">
+              <h2 id="measurements-title">Honest numbers, clear limits</h2>
+              <p class="section-lead">
+                Every figure comes from exact integer byte math in decimal GB (1 GB = 1,000,000,000 bytes). Unknown readings stay blank rather than guessed.
+              </p>
+            </div>
+
+            <dl class="definitions-list">
+              <div class="def-row">
+                <dt>Peak usage</dt>
+                <dd>
+                  Largest observed drop in free space from the starting reading: <strong>2.43&nbsp;GB at 1:59</strong> in the saved example above. If two readings tie, the earliest timestamp wins. A shorter spike could still occur between ~1-second samples.
+                </dd>
+              </div>
+              <div class="def-row">
+                <dt>Returned</dt>
+                <dd>
+                  Free space recovered from the lowest reading by the end of the run: <strong>1.97&nbsp;GB</strong> in the example. It can exceed the peak if free space ends higher than where you started.
+                </dd>
+              </div>
+              <div class="def-row">
+                <dt>Still used</dt>
+                <dd>
+                  Net change at finish: <strong>0.46&nbsp;GB</strong> in the example. When free space ends higher than it began, WhatGrew shows the magnitude labelled <strong>More free at finish</strong>.
+                </dd>
+              </div>
+              <div class="def-row">
+                <dt>Watched folders</dt>
+                <dd>
+                  Watch up to 8 folders per run. New recordings count OS-reported allocated space and avoid double-counting hard links across watched folders.
+                  <details class="tech-disclosure">
+                    <summary>Folder format details (v2 and v3)</summary>
+                    <p>
+                      Older v2 recordings (including the 2:36 example above) report logical file sizes, where hard links may be counted more than once. Newer v3 recordings store <code>allocated_unique</code> totals deduplicated within each folder and across watched folders.
+                    </p>
+                  </details>
+                </dd>
+              </div>
+              <div class="def-row">
+                <dt>Incomplete scans &amp; intervals</dt>
+                <dd>
+                  Folder scans describe a start-to-finish interval, not one instant. Unreadable directories mark the affected scan incomplete (never reported as zero bytes), and cloud-only or dataless placeholders are skipped safely without downloading them.
+                </dd>
+              </div>
+              <div class="def-row">
+                <dt>Unexplained change</dt>
+                <dd>
+                  Strictly the difference between whole-volume free-space change and watched folder totals. It can reflect metadata, sparse or compressed files, hard links outside watched folders, snapshots, quotas, or timing gaps.
+                </dd>
+              </div>
+              <div class="def-row">
+                <dt>What WhatGrew does not do</dt>
+                <dd>
+                  It never guesses which process wrote a file, never recovers history before you clicked Record, never deletes or cleans files, and never uploads data. Saved sessions omit full paths and volume IDs, though folder base names may contain personal text, so review them before sharing.
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="use-cases" aria-labelledby="use-cases-title">
+        <div class="container">
+          <div class="section-head">
+            <h2 id="use-cases-title">What to record</h2>
+          </div>
+
+          <div class="cases-grid">
+            <article class="case-item">
+              <h3>Development builds</h3>
+              <p>
+                Track compiler output, package caches, and intermediate artifacts during Rust, Node, or container builds, then confirm what stayed after cleanup.
+              </p>
+            </article>
+            <article class="case-item">
+              <h3>Software installations</h3>
+              <p>
+                Start a short recording before running an installer to see temporary unpacking spikes alongside the final disk footprint.
+              </p>
+            </article>
+            <article class="case-item">
+              <h3>Video exports</h3>
+              <p>
+                Watch render caches and scratch folders swell during an export and verify that temporary files actually returned when rendering ended.
+              </p>
+            </article>
+            <article class="case-item">
+              <h3>Temporary storage growth</h3>
+              <p>
+                Run a quick 1–300 second check whenever free space dips during an everyday workflow, without installing a background monitor.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="availability" aria-labelledby="availability-title">
+        <div class="container">
+          <div class="split-layout">
+            <div class="split-aside">
+              <h2 id="availability-title">No public downloads yet</h2>
+              <p class="section-lead">
+                WhatGrew is still in pre-release development. Download links will appear here only after code signing, automated platform tests, and release checks are finished.
+              </p>
+            </div>
+
+            <div class="availability-panel">
+              <div id="platform-status-list" class="platform-list" aria-live="polite"></div>
+              <div class="availability-links">
+                <a
+                  href="https://github.com/rohitkhade8500/whatgrew"
+                  rel="noopener noreferrer"
+                >Browse source on GitHub</a>
+                <a
+                  href="https://github.com/rohitkhade8500/whatgrew/blob/main/CONTRIBUTING.md"
+                  rel="noopener noreferrer"
+                >Build &amp; contributing guide</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="faq" aria-labelledby="faq-title">
+        <div class="container">
+          <div class="split-layout">
+            <div class="split-aside">
+              <h2 id="faq-title">Common questions</h2>
+            </div>
+
+            <div class="faq-list">
+              <details>
+                <summary>Does WhatGrew run locally and keep data private?</summary>
+                <p>
+                  Yes. Recording runs entirely on your machine with zero network calls, zero telemetry, no accounts, and no background service. WhatGrew opens metadata-only handles when measuring watched folders and never reads file contents or writes to watched drives.
+                </p>
+              </details>
+
+              <details>
+                <summary>How long can a recording last?</summary>
+                <p>
+                  From 1 to 300 seconds (5 minutes). You can press Stop early at any time to capture a final observation and keep the session, or Discard to abort cleanly.
+                </p>
+              </details>
+
+              <details>
+                <summary>How do watched folders work?</summary>
+                <p>
+                  Watching folders is optional. You can add up to 8 non-overlapping folders on the recorded volume. Scans run on a separate thread so volume sampling timing stays unaffected, and each scan is capped at 2,000,000 entries and 60 seconds.
+                </p>
+              </details>
+
+              <details>
+                <summary>What are the measurement limits?</summary>
+                <p>
+                  Earlier recordings store logical file sizes where hard links may count twice. Newer recordings store allocated bytes deduplicated across watched folders, which still estimates assigned space and can differ from whole-volume free space because of sparse or compressed files, snapshots, quotas, metadata, external hard links, or scan timing.
+                </p>
+              </details>
+
+              <details>
+                <summary>Can WhatGrew tell me which app used disk space or clean it up?</summary>
+                <p>
+                  No. WhatGrew only observes free-space deltas and optional watched folder totals during the session you start. It never guesses process ownership, never inspects history before recording started, and never deletes files.
+                </p>
+              </details>
+
+              <details>
+                <summary>Is a saved session file safe to share?</summary>
+                <p>
+                  Session JSON files never include full paths, host names, or volume IDs. However, saved folder base names can still contain personal text (such as a user name), so review them before sharing. The interactive demo on this site ships relative changes only, with no capacity figures or folder names.
+                </p>
+              </details>
+
+              <details>
+                <summary>Which platforms are supported?</summary>
+                <p>
+                  Windows x64 runs locally as an early test build (no public installer yet). Linux and macOS recording code is ready in the repository, waiting on real-machine automated testing and code signing. Saved session replay works across all three platforms.
+                </p>
+              </details>
+
+              <details>
+                <summary>How is WhatGrew licensed?</summary>
+                <p>
+                  WhatGrew is open source under the MIT License. You can inspect the code, run the contract-driven tests, or contribute via GitHub.
+                </p>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <div class="brand">
+            <img src="./icon-128.png" width="20" height="20" alt="" decoding="async" />
+            <span translate="no">WhatGrew</span>
+          </div>
+          <p>Local, read-only disk space session recorder. MIT License.</p>
+        </div>
+
+        <nav class="footer-links" aria-label="Footer">
+          <a href="https://github.com/rohitkhade8500/whatgrew" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/rohitkhade8500/whatgrew/blob/main/CONTRIBUTING.md" rel="noopener noreferrer">Contributing</a>
+          <a href="https://github.com/rohitkhade8500/whatgrew/issues" rel="noopener noreferrer">Issues</a>
+          <a href="https://github.com/rohitkhade8500/whatgrew/blob/main/LICENSE" rel="noopener noreferrer">MIT License</a>
+        </nav>
+      </div>
+    </footer>
+
+    <dialog id="lightbox" class="lightbox" aria-labelledby="lightbox-caption">
+      <div class="lightbox-bar">
+        <p id="lightbox-caption" class="lightbox-caption"></p>
+        <div class="lightbox-controls">
+          <button
+            type="button"
+            id="lightbox-zoom"
+            class="lightbox-action"
+            aria-pressed="false"
+            aria-label="Zoom screenshot to 200 percent"
+          >
+            Zoom 2×
+          </button>
+          <button
+            type="button"
+            id="lightbox-close"
+            class="lightbox-close"
+            aria-label="Close enlarged screenshot"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+      <div class="lightbox-body" id="lightbox-body">
+        <img id="lightbox-img" width="1218" height="897" alt="" />
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

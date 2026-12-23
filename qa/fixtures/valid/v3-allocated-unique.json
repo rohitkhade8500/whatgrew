@@ -1,0 +1,354 @@
+[
+  {
+    "id": "v3-shared-hardlink-union",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Two empty roots gain links to one 4096-byte allocation; union counts it once",
+    "derivation": "Volume: 10000->4880->4880 (peak=5120 at 1000, net=5120, returned=0). Both root-a and root-b grow 0->4096, union 0->4096. watched_final_change=4096, unexplained=5120-4096=1024.",
+    "samples": [[0, "10000"], [1000, "4880"], [2000, "4880"]],
+    "folders": [
+      {
+        "label": "root-a",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "root-b",
+        "observations": [
+          { "started_ms": 10, "finished_ms": 20, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2010, "finished_ms": 2020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "4096", "4096"],
+    "summary": {
+      "peak_bytes": "5120",
+      "peak_at_ms": 1000,
+      "net_bytes": "5120",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "4096", "final_change_bytes": "4096" },
+        { "peak_change_bytes": "4096", "final_change_bytes": "4096" }
+      ],
+      "watched_final_change_bytes": "4096",
+      "unexplained_final_bytes": "1024"
+    }
+  },
+  {
+    "id": "v3-shared-hardlink-reversed",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Reversed root order yields identical union and unexplained bytes",
+    "derivation": "Identical to v3-shared-hardlink-union with root-b first and root-a second: union=4096, watched_final_change=4096, unexplained=1024.",
+    "samples": [[0, "10000"], [1000, "4880"], [2000, "4880"]],
+    "folders": [
+      {
+        "label": "root-b",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "root-a",
+        "observations": [
+          { "started_ms": 10, "finished_ms": 20, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2010, "finished_ms": 2020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "4096", "4096"],
+    "summary": {
+      "peak_bytes": "5120",
+      "peak_at_ms": 1000,
+      "net_bytes": "5120",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "4096", "final_change_bytes": "4096" },
+        { "peak_change_bytes": "4096", "final_change_bytes": "4096" }
+      ],
+      "watched_final_change_bytes": "4096",
+      "unexplained_final_bytes": "1024"
+    }
+  },
+  {
+    "id": "v3-unlink-one-keeps-union",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Unlinking one name while the other remains lowers one row but preserves the union",
+    "derivation": "root-a goes 0->4096->0, root-b goes 0->4096->4096. Union stays 0->4096->4096. watched_final_change=4096, unexplained=5120-4096=1024.",
+    "samples": [[0, "10000"], [1000, "4880"], [2000, "4880"]],
+    "folders": [
+      {
+        "label": "root-a",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "root-b",
+        "observations": [
+          { "started_ms": 10, "finished_ms": 20, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2010, "finished_ms": 2020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "4096", "4096"],
+    "summary": {
+      "peak_bytes": "5120",
+      "peak_at_ms": 1000,
+      "net_bytes": "5120",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "4096", "final_change_bytes": "0" },
+        { "peak_change_bytes": "4096", "final_change_bytes": "4096" }
+      ],
+      "watched_final_change_bytes": "4096",
+      "unexplained_final_bytes": "1024"
+    }
+  },
+  {
+    "id": "v3-regained-space-negative-net",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Regained space run produces negative watched_final_change_bytes and negative net_bytes",
+    "derivation": "Volume: 10000->9000->15000 (peak=1000 at 1000, returned=6000, net=-5000). Union: 8192->9216->4096 -> watched_final_change=-4096. unexplained=-5000-(-4096)=-904.",
+    "samples": [[0, "10000"], [1000, "9000"], [2000, "15000"]],
+    "folders": [
+      {
+        "label": "cache",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "8192", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "9216", "files": 3, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["8192", "9216", "4096"],
+    "summary": {
+      "peak_bytes": "1000",
+      "peak_at_ms": 1000,
+      "net_bytes": "-5000",
+      "returned_bytes": "6000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "1024", "final_change_bytes": "-4096" }
+      ],
+      "watched_final_change_bytes": "-4096",
+      "unexplained_final_bytes": "-904"
+    }
+  },
+  {
+    "id": "v3-valid-zero-and-cloud-only",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Single folder with valid zero allocation and cloud-only exclusions",
+    "derivation": "Volume unchanged (0). Folder stays 0 allocation with 3 cloud_only_files. watched_final_change=0, unexplained=0.",
+    "samples": [[0, "5000"], [1000, "5000"]],
+    "folders": [
+      {
+        "label": "synced",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 5, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 3, "complete": true },
+          { "started_ms": 995, "finished_ms": 1000, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 3, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "0"],
+    "summary": {
+      "peak_bytes": "0",
+      "peak_at_ms": 0,
+      "net_bytes": "0",
+      "returned_bytes": "0",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "0" }
+      ],
+      "watched_final_change_bytes": "0",
+      "unexplained_final_bytes": "0"
+    }
+  },
+  {
+    "id": "v3-large-u64-bounds-beyond-i64",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Two folders at u64::MAX with union equal to u64::MAX and unexplained beyond i64",
+    "derivation": "Volume: 0->u64::MAX (net=-18446744073709551615). Batch 0 union=0; batch 1 folders=u64::MAX each (sum=2*u64::MAX), union=u64::MAX. watched_final_change=18446744073709551615. unexplained=-2*u64::MAX=-36893488147419103230.",
+    "samples": [[0, "0"], [1000, "18446744073709551615"]],
+    "folders": [
+      {
+        "label": "a",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 1, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 999, "finished_ms": 1000, "bytes": "18446744073709551615", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "b",
+        "observations": [
+          { "started_ms": 1, "finished_ms": 2, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1000, "finished_ms": 1001, "bytes": "18446744073709551615", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "18446744073709551615"],
+    "summary": {
+      "peak_bytes": "0",
+      "peak_at_ms": 0,
+      "net_bytes": "-18446744073709551615",
+      "returned_bytes": "18446744073709551615",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "18446744073709551615" },
+        { "peak_change_bytes": "0", "final_change_bytes": "18446744073709551615" }
+      ],
+      "watched_final_change_bytes": "18446744073709551615",
+      "unexplained_final_bytes": "-36893488147419103230"
+    }
+  },
+  {
+    "id": "v3-incomplete-first-batch",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Incomplete first batch nulls union, watched_final_change, and unexplained",
+    "derivation": "Folder a obs0 incomplete -> union[0]=null. Folder b is complete throughout, so folder b retains its own peak/final changes. watched_final_change=null, unexplained=null.",
+    "samples": [[0, "10000"], [1000, "6000"], [2000, "8000"]],
+    "folders": [
+      {
+        "label": "a",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": null, "files": 0, "unreadable_dirs": 1, "cloud_only_files": 0, "complete": false },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      },
+      {
+        "label": "b",
+        "observations": [
+          { "started_ms": 10, "finished_ms": 20, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1010, "finished_ms": 1020, "bytes": "8192", "files": 2, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 2010, "finished_ms": 2020, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": [null, "8192", "4096"],
+    "summary": {
+      "peak_bytes": "4000",
+      "peak_at_ms": 1000,
+      "net_bytes": "2000",
+      "returned_bytes": "2000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": null, "final_change_bytes": null },
+        { "peak_change_bytes": "4096", "final_change_bytes": "0" }
+      ],
+      "watched_final_change_bytes": null,
+      "unexplained_final_bytes": null
+    }
+  },
+  {
+    "id": "v3-incomplete-middle-batch",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Incomplete middle batch with 0 unreadable_dirs keeps final union and unexplained",
+    "derivation": "Middle obs incomplete (e.g. metadata error or budget limit, unreadable_dirs=0) -> union[1]=null. First union=0, final union=4096. watched_final_change=4096, unexplained=5000-4096=904. Peak skips incomplete middle obs; obs0=[0,10] dist=1990 vs obs2=[1990,2010] dist=2000 -> obs0 wins (0).",
+    "samples": [[0, "10000"], [1000, "4000"], [2000, "5000"]],
+    "folders": [
+      {
+        "label": "build",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": null, "files": 5, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": false },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", null, "4096"],
+    "summary": {
+      "peak_bytes": "6000",
+      "peak_at_ms": 1000,
+      "net_bytes": "5000",
+      "returned_bytes": "1000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "0", "final_change_bytes": "4096" }
+      ],
+      "watched_final_change_bytes": "4096",
+      "unexplained_final_bytes": "904"
+    }
+  },
+  {
+    "id": "v3-incomplete-final-batch",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Incomplete final batch keeps peak_change but nulls watched_final_change and unexplained",
+    "derivation": "Last obs incomplete -> union[2]=null, final_change=null, watched_final_change=null, unexplained=null. Peak uses obs1 (4096-0=4096).",
+    "samples": [[0, "10000"], [1000, "5000"], [2000, "8000"]],
+    "folders": [
+      {
+        "label": "build",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": null, "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": false }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "4096", null],
+    "summary": {
+      "peak_bytes": "5000",
+      "peak_at_ms": 1000,
+      "net_bytes": "2000",
+      "returned_bytes": "3000",
+      "incomplete": false,
+      "folders": [
+        { "peak_change_bytes": "4096", "final_change_bytes": null }
+      ],
+      "watched_final_change_bytes": null,
+      "unexplained_final_bytes": null
+    }
+  },
+  {
+    "id": "v3-null-volume-net",
+    "version": 3,
+    "folder_metric": "allocated_unique",
+    "title": "Null volume final sample keeps watched_final_change_bytes and nulls unexplained",
+    "derivation": "Volume final sample null -> net=null, returned=null, incomplete=true. watched_final_change=4096-0=4096. unexplained=null.",
+    "samples": [[0, "10000"], [1000, "5000"], [2000, null]],
+    "folders": [
+      {
+        "label": "build",
+        "observations": [
+          { "started_ms": 0, "finished_ms": 10, "bytes": "0", "files": 0, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 990, "finished_ms": 1010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true },
+          { "started_ms": 1990, "finished_ms": 2010, "bytes": "4096", "files": 1, "unreadable_dirs": 0, "cloud_only_files": 0, "complete": true }
+        ]
+      }
+    ],
+    "watched_allocated_bytes": ["0", "4096", "4096"],
+    "summary": {
+      "peak_bytes": "5000",
+      "peak_at_ms": 1000,
+      "net_bytes": null,
+      "returned_bytes": null,
+      "incomplete": true,
+      "folders": [
+        { "peak_change_bytes": "4096", "final_change_bytes": "4096" }
+      ],
+      "watched_final_change_bytes": "4096",
+      "unexplained_final_bytes": null
+    }
+  }
+]

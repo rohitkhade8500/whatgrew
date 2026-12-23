@@ -48,6 +48,12 @@
     "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":null,\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
   },
   {
+    "id": "v2-obs-unreadable-while-complete",
+    "reason": "obs.unreadable_while_complete",
+    "why": "complete cannot be true when unreadable_dirs is greater than 0",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"cache\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"100\",\"files\":1,\"unreadable_dirs\":1,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
     "id": "v2-obs-bytes-leading-zero",
     "reason": "obs_bytes.format",
     "why": "Observation bytes must be canonical unsigned decimal",

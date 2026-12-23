@@ -97,3 +97,54 @@ Growth is positive for `peak_change_bytes` and `final_change_bytes` (`current - 
 - Files marked with `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` (`0x400000`), `FILE_ATTRIBUTE_RECALL_ON_OPEN` (`0x40000`), or `FILE_ATTRIBUTE_OFFLINE` (`0x1000`) are counted in `cloud_only_files`, and excluded from both `files` and `bytes` (`files` counts measured local files only).
 - Unreadable directories are counted in `unreadable_dirs`; an observation is `complete: true` only when `unreadable_dirs == 0` and the scan finishes within budget (2,000,000 entries and 60 seconds per scan; cancelled every 1,000 entries).
 - Scheduling runs on one scanner worker thread separate from volume sampling: start scan after the volume baseline, a low-point scan when free space hits a new minimum at least 64 MiB below the previous low-point trigger while no scan is in flight, and an end scan after the final volume observation. Stop and normal finish wait for the end scan within its budget; cancel aborts everything. If the volume loop ends abnormally (`IdentityChanged`, `DriveLost`, or a wall-clock jump), any in-flight scan is cancelled, no end scan is started, and one incomplete observation is appended per folder at the final volume timestamp.
+
+## Session format v3
+
+v1 and v2 remain valid and unchanged. Do not migrate old data or infer allocated bytes from a v2 file. `replay` accepts v1, v2, and v3 portably with no OS disk probes. On Windows, new `record` runs with no watched folders still emit v1, and new `record` runs with 1 to 8 watched folders emit v3. Existing `--drive`, `--seconds`, and repeatable `--folder` CLI flags remain unchanged.
+
+### v3 input
+
+v3 input has exactly five required fields (bounded to 2 MiB total; reject unknown and duplicate fields):
+
+1. `version`: number `3`. A v2-shaped object with only `version` changed to `3` is rejected.
+2. `folder_metric`: exact string `"allocated_unique"`. Reject any other value or type, and reject `folder_metric` on v1/v2 inputs.
+3. `samples`: identical rules to v1/v2 (2 to 10,000 samples, `elapsed_ms` strictly increasing from `0`, valid baseline).
+4. `folders`: array of 1 to 8 entries using the same `label` and observation object fields and invariants as v2 (`started_ms <= finished_ms`, non-overlapping ordered intervals, `bytes` is `null` iff `complete` is `false`, `complete: true` requires `unreadable_dirs == 0`).
+   - Every folder's `observations` array must have the exact same nonzero length (`1..=10,000`) as `watched_allocated_bytes`.
+   - For each folder observation, `bytes` and `files` count each local file identity once **within that folder root** using Windows-reported allocation size (`FileStandardInfo.AllocationSize`). A file hard-linked into two watched roots may appear in both folder rows.
+5. `watched_allocated_bytes`: array of per-batch deduplicated union totals (`canonical unsigned decimal u64 string` or `null`), indexed in the same order as each folder's `observations` (length `1..=10,000`, equal to every folder's `observations.length`). Reject `watched_allocated_bytes` on v1/v2 inputs.
+   - Each batch `k` counts each local file identity **once across all watched roots in that batch**. Root order does not change a stable result, and shared bytes are never assigned arbitrarily to the first folder.
+   - If any folder `i` has `folders[i].observations[k].complete === false`, then `watched_allocated_bytes[k]` must be `null`.
+   - If all folders in batch `k` have `complete === true`, then `watched_allocated_bytes[k]` must be a canonical unsigned decimal `u64` string satisfying:
+     $$\max_i(\text{folders}[i].\text{observations}[k].\text{bytes}) \le \text{watched\_allocated\_bytes}[k] \le \sum_i(\text{folders}[i].\text{observations}[k].\text{bytes})$$
+     evaluated in wide integer arithmetic (`u128` / `BigInt`). Reject values outside this interval and reject `null` when all folders in batch `k` are complete.
+   - If identity, allocation, overflow, or the batch deduplication budget makes a union unreliable during recording, the recorder marks the affected scan incomplete and emits `null` for that batch's union total (never a best guess).
+
+### v3 output and summary
+
+v3 output has exact fields `version` (`3`), `folder_metric` (`"allocated_unique"`), `samples`, `folders`, `watched_allocated_bytes` (all five input fields preserved verbatim), and `summary`. Saved input files omit `summary` and preserve the five input fields verbatim.
+
+v3 `summary` keeps all v2 summary keys and volume calculations (`peak_bytes`, `peak_at_ms`, `net_bytes`, `returned_bytes`, `incomplete` reflecting volume samples only, and `folders[i]` with midpoint selection and earlier tie-break), adds `watched_final_change_bytes`, and defines `unexplained_final_bytes` against the union total:
+
+| Field | Type | Calculation |
+| --- | --- | --- |
+| `watched_final_change_bytes` | signed decimal string or null | `watched_allocated_bytes[last] - watched_allocated_bytes[0]`. `null` if either baseline or final union is `null`. |
+| `unexplained_final_bytes` | signed decimal string or null | `net_bytes - watched_final_change_bytes`. `null` if `net_bytes` is `null` or `watched_final_change_bytes` is `null`. |
+
+Use wide signed integer arithmetic (`i128` / `BigInt`) and canonical decimal output. Do not sum independently selected per-folder peaks into a simultaneous total.
+
+### v3 Windows measurement and error accounting (recorder behavior)
+
+- Opens metadata-only handles (`desiredAccess = 0`, `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`, `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`, RAII `CloseHandle`). Never reads file contents, writes, follows redirects, hydrates cloud files, or recurses into unknown reparse points.
+- Uses `FileStandardInfo` for allocation size and link count, and `FileIdInfo` (volume serial + full 128-bit file ID) on the same handle when identity is needed (`number_of_links > 1`; single-link fast path skips the dedup table). File identities stay in memory only and are never logged or saved.
+- Uses directory-entry metadata and reparse tags (`WIN32_FIND_DATAW.dwReserved0`) to distinguish recognized cloud placeholder tags (`IO_REPARSE_TAG_CLOUD`..=`CLOUD_F`, `(tag & 0xFFFF_0FFF) == 0x9000_001A`) from symlinks, junctions, name-surrogate redirects, and unknown reparse points before skipping. Never treats `0x40000` (`FILE_ATTRIBUTE_EA` vs `FILE_ATTRIBUTE_RECALL_ON_OPEN`) from `FileBasicInfo` as recall-on-open.
+- Deduplicates within each folder and across all roots per scheduled batch; resets state between batches with an explicit memory cap (`1,000,000` multi-link identities per batch). Treats inconsistent allocation sizes for the same identity within a batch, `number_of_links == 0`, negative allocation, overflow, and identity/metadata failures conservatively as incomplete (`bytes: null`, union `null`). Never substitutes logical length, cluster rounding, zero, or paths.
+- Only actual directory-open / directory-enumeration failures increment `unreadable_dirs`. Timeouts, worker loss, metadata errors, budget exhaustion, dedup overflow, and drive loss/identity change mark scans incomplete with their real `unreadable_dirs` count (including `0`).
+
+### Cross-platform recording targets (M7)
+
+- Windows keeps `record --drive <X:> --seconds <1..300> [--folder <path>]...`.
+- Linux and macOS support `record --volume <absolute-local-path> --seconds <1..300> [--folder <path>]...`. The selected path chooses its containing local filesystem only and never authorizes scanning that path.
+- Reject wrong-platform, conflicting (`--drive` and `--volume`), duplicate, missing, or unsupported filesystem targets before recording. No v4 format, fabricated drive letter, or serialized OS field is introduced: volume-only sessions emit v1 and watched-folder sessions emit v3 (`allocated_unique`).
+- On Windows, directories carrying `FILE_ATTRIBUTE_OFFLINE`, `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`, or directory-entry `FILE_ATTRIBUTE_RECALL_ON_OPEN` (with or without a cloud reparse tag) are never queued or enumerated; affected scans are marked incomplete with `bytes: null`, `union_bytes: null`, and their real `unreadable_dirs` / `cloud_only_files` counts. `0x40000` from `FileBasicInfo` remains treated as `FILE_ATTRIBUTE_EA`.
+- On Linux and macOS, regular-file allocated bytes are computed from checked `st_blocks * 512`, deduplicated by `(device, inode)` within each root and independently across roots per batch. Symlinks, special files (FIFOs, sockets, devices), nested mounts (including Linux same-device bind mounts via `statx` mount ID), and macOS `SF_DATALESS` items are never opened or traversed.

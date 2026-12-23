@@ -3,9 +3,10 @@ use std::fmt::Write as _;
 use crate::error::CoreError;
 use crate::model::{
     validate_folder_label, FolderInput, FolderObservation, RawSample, SessionDocument,
-    SessionInput, SessionInputDocument, SessionInputV2, SessionResult, SessionResultV2,
-    MAX_ELAPSED_MS, MAX_FOLDERS, MAX_REPLAY_BYTES, MAX_SAMPLES, MIN_SAMPLES, SCHEMA_VERSION,
-    SCHEMA_VERSION_V2,
+    SessionInput, SessionInputDocument, SessionInputV2, SessionInputV3, SessionResult,
+    SessionResultV2, SessionResultV3, FOLDER_METRIC_ALLOCATED_UNIQUE, MAX_ELAPSED_MS, MAX_FOLDERS,
+    MAX_REPLAY_BYTES, MAX_SAMPLES, MIN_SAMPLES, SCHEMA_VERSION, SCHEMA_VERSION_V2,
+    SCHEMA_VERSION_V3,
 };
 
 /// Maximum length of a canonical decimal `u64` string (`18446744073709551615`).
@@ -15,11 +16,11 @@ const MAX_U64_DIGITS: usize = 20;
 pub fn parse_session_input(bytes: &[u8]) -> Result<SessionInput, CoreError> {
     match parse_session_document(bytes)? {
         SessionInputDocument::V1(v1) => Ok(v1),
-        SessionInputDocument::V2(_) => Err(CoreError::InvalidSchema),
+        SessionInputDocument::V2(_) | SessionInputDocument::V3(_) => Err(CoreError::InvalidSchema),
     }
 }
 
-/// Strictly parses a v1 or v2 replay JSON document without panicking or allocating unbounded memory.
+/// Strictly parses a v1, v2, or v3 replay JSON document without panicking or allocating unbounded memory.
 pub fn parse_session_document(bytes: &[u8]) -> Result<SessionInputDocument, CoreError> {
     if bytes.len() > MAX_REPLAY_BYTES {
         return Err(CoreError::InputTooLarge);
@@ -120,6 +121,24 @@ fn write_folders(out: &mut String, folders: &[FolderInput]) {
     out.push(']');
 }
 
+fn write_watched_allocated_bytes(out: &mut String, watched: &[Option<u64>]) {
+    out.push_str(",\"watched_allocated_bytes\":[");
+    for (idx, item) in watched.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        match item {
+            Some(bytes) => {
+                out.push('"');
+                let _ = write!(out, "{bytes}");
+                out.push('"');
+            }
+            None => out.push_str("null"),
+        }
+    }
+    out.push(']');
+}
+
 fn write_opt_i128(out: &mut String, value: Option<i128>) {
     match value {
         Some(v) => {
@@ -209,15 +228,67 @@ pub fn serialize_session_result_v2(result: &SessionResultV2) -> String {
     out
 }
 
-/// Serializes either a v1 or v2 session result.
+/// Serializes a validated v3 session result as one compact JSON object ending in `\n`.
+pub fn serialize_session_result_v3(result: &SessionResultV3) -> String {
+    let mut out =
+        String::with_capacity(result.samples.len().saturating_mul(48).saturating_add(640));
+    out.push_str("{\"version\":");
+    let _ = write!(out, "{}", result.version);
+    out.push_str(",\"folder_metric\":");
+    write_json_escaped(&mut out, &result.folder_metric);
+    write_samples(&mut out, &result.samples);
+    write_folders(&mut out, &result.folders);
+    write_watched_allocated_bytes(&mut out, &result.watched_allocated_bytes);
+    out.push_str(",\"summary\":{\"peak_bytes\":\"");
+    let _ = write!(out, "{}", result.summary.peak_bytes);
+    out.push_str("\",\"peak_at_ms\":");
+    let _ = write!(out, "{}", result.summary.peak_at_ms);
+    out.push_str(",\"net_bytes\":");
+    write_opt_i128(&mut out, result.summary.net_bytes);
+    out.push_str(",\"returned_bytes\":");
+    match result.summary.returned_bytes {
+        Some(returned) => {
+            out.push('"');
+            let _ = write!(out, "{returned}");
+            out.push('"');
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"incomplete\":");
+    out.push_str(if result.summary.incomplete {
+        "true"
+    } else {
+        "false"
+    });
+    out.push_str(",\"folders\":[");
+    for (idx, fs) in result.summary.folders.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"peak_change_bytes\":");
+        write_opt_i128(&mut out, fs.peak_change_bytes);
+        out.push_str(",\"final_change_bytes\":");
+        write_opt_i128(&mut out, fs.final_change_bytes);
+        out.push('}');
+    }
+    out.push_str("],\"watched_final_change_bytes\":");
+    write_opt_i128(&mut out, result.summary.watched_final_change_bytes);
+    out.push_str(",\"unexplained_final_bytes\":");
+    write_opt_i128(&mut out, result.summary.unexplained_final_bytes);
+    out.push_str("}}\n");
+    out
+}
+
+/// Serializes a v1, v2, or v3 session result.
 pub fn serialize_session_document(doc: &SessionDocument) -> String {
     match doc {
         SessionDocument::V1(v1) => serialize_session_result(v1),
         SessionDocument::V2(v2) => serialize_session_result_v2(v2),
+        SessionDocument::V3(v3) => serialize_session_result_v3(v3),
     }
 }
 
-/// Serializes either a v1 or v2 session as canonical replay input (omitting `summary`).
+/// Serializes a v1, v2, or v3 session as canonical replay input (omitting `summary`).
 pub fn serialize_session_input_document(doc: &SessionDocument) -> String {
     let mut out = String::new();
     match doc {
@@ -232,6 +303,16 @@ pub fn serialize_session_input_document(doc: &SessionDocument) -> String {
             let _ = write!(out, "{}", v2.version);
             write_samples(&mut out, &v2.samples);
             write_folders(&mut out, &v2.folders);
+            out.push_str("}\n");
+        }
+        SessionDocument::V3(v3) => {
+            out.push_str("{\"version\":");
+            let _ = write!(out, "{}", v3.version);
+            out.push_str(",\"folder_metric\":");
+            write_json_escaped(&mut out, &v3.folder_metric);
+            write_samples(&mut out, &v3.samples);
+            write_folders(&mut out, &v3.folders);
+            write_watched_allocated_bytes(&mut out, &v3.watched_allocated_bytes);
             out.push_str("}\n");
         }
     }
@@ -315,8 +396,10 @@ impl<'a> Parser<'a> {
         }
 
         let mut version: Option<u64> = None;
+        let mut folder_metric: Option<String> = None;
         let mut samples: Option<Vec<RawSample>> = None;
         let mut folders: Option<Vec<FolderInput>> = None;
+        let mut watched_allocated_bytes: Option<Vec<Option<u64>>> = None;
 
         loop {
             self.skip_ws();
@@ -331,10 +414,23 @@ impl<'a> Parser<'a> {
                         return Err(CoreError::InvalidSchema);
                     }
                     let v = self.parse_u64_json_number(CoreError::InvalidSchema)?;
-                    if v != SCHEMA_VERSION && v != SCHEMA_VERSION_V2 {
+                    if v != SCHEMA_VERSION && v != SCHEMA_VERSION_V2 && v != SCHEMA_VERSION_V3 {
                         return Err(CoreError::InvalidSchema);
                     }
                     version = Some(v);
+                }
+                "folder_metric" => {
+                    if folder_metric.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    if self.peek() != Some(b'"') {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    let text = self.parse_string()?;
+                    if text != FOLDER_METRIC_ALLOCATED_UNIQUE {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    folder_metric = Some(text);
                 }
                 "samples" => {
                     if samples.is_some() {
@@ -347,6 +443,12 @@ impl<'a> Parser<'a> {
                         return Err(CoreError::InvalidSchema);
                     }
                     folders = Some(self.parse_folders_array()?);
+                }
+                "watched_allocated_bytes" => {
+                    if watched_allocated_bytes.is_some() {
+                        return Err(CoreError::InvalidSchema);
+                    }
+                    watched_allocated_bytes = Some(self.parse_watched_allocated_array()?);
                 }
                 _ => return Err(CoreError::InvalidSchema),
             }
@@ -363,12 +465,16 @@ impl<'a> Parser<'a> {
         let samples = samples.ok_or(CoreError::InvalidSchema)?;
         match version {
             SCHEMA_VERSION => {
-                if folders.is_some() {
+                if folders.is_some() || folder_metric.is_some() || watched_allocated_bytes.is_some()
+                {
                     return Err(CoreError::InvalidSchema);
                 }
                 Ok(SessionInputDocument::V1(SessionInput { version, samples }))
             }
             SCHEMA_VERSION_V2 => {
+                if folder_metric.is_some() || watched_allocated_bytes.is_some() {
+                    return Err(CoreError::InvalidSchema);
+                }
                 let folders = folders.ok_or(CoreError::InvalidSchema)?;
                 Ok(SessionInputDocument::V2(SessionInputV2 {
                     version,
@@ -376,8 +482,58 @@ impl<'a> Parser<'a> {
                     folders,
                 }))
             }
+            SCHEMA_VERSION_V3 => {
+                let folder_metric = folder_metric.ok_or(CoreError::InvalidSchema)?;
+                let folders = folders.ok_or(CoreError::InvalidSchema)?;
+                let watched_allocated_bytes =
+                    watched_allocated_bytes.ok_or(CoreError::InvalidSchema)?;
+                Ok(SessionInputDocument::V3(SessionInputV3 {
+                    version,
+                    folder_metric,
+                    samples,
+                    folders,
+                    watched_allocated_bytes,
+                }))
+            }
             _ => Err(CoreError::InvalidSchema),
         }
+    }
+
+    fn parse_watched_allocated_array(&mut self) -> Result<Vec<Option<u64>>, CoreError> {
+        if self.peek() != Some(b'[') {
+            return Err(CoreError::InvalidSchema);
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            return Err(CoreError::InvalidSchema);
+        }
+
+        let mut items = Vec::new();
+        loop {
+            if items.len() >= MAX_SAMPLES {
+                return Err(CoreError::InvalidSchema);
+            }
+            self.skip_ws();
+            items.push(self.parse_nullable_bytes()?);
+            self.skip_ws();
+            match self.next_byte()? {
+                b',' => {
+                    self.skip_ws();
+                    if self.peek() == Some(b']') {
+                        return Err(CoreError::InvalidJson);
+                    }
+                    continue;
+                }
+                b']' => break,
+                _ => return Err(CoreError::InvalidJson),
+            }
+        }
+
+        if items.is_empty() {
+            return Err(CoreError::InvalidSchema);
+        }
+        Ok(items)
     }
 
     fn parse_folders_array(&mut self) -> Result<Vec<FolderInput>, CoreError> {
@@ -1086,6 +1242,51 @@ mod tests {
         let v2_bad_obs_extra = br#"{"version":2,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":true,"extra":1}]}]}"#;
         assert_eq!(
             parse_session_document(v2_bad_obs_extra),
+            Err(CoreError::InvalidSchema)
+        );
+    }
+
+    #[test]
+    fn parses_and_round_trips_v3_and_rejects_mixing_and_invalid_metric() {
+        let v3_raw = r#"{"version":3,"folder_metric":"allocated_unique","samples":[{"elapsed_ms":0,"available_bytes":"10000"},{"elapsed_ms":1000,"available_bytes":"4880"}],"folders":[{"label":"root-a","observations":[{"started_ms":0,"finished_ms":10,"bytes":"0","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":true},{"started_ms":990,"finished_ms":1000,"bytes":"4096","files":1,"unreadable_dirs":0,"cloud_only_files":0,"complete":true}]},{"label":"root-b","observations":[{"started_ms":10,"finished_ms":20,"bytes":"0","files":0,"unreadable_dirs":0,"cloud_only_files":0,"complete":true},{"started_ms":1000,"finished_ms":1010,"bytes":"4096","files":1,"unreadable_dirs":0,"cloud_only_files":0,"complete":true}]}],"watched_allocated_bytes":["0","4096"]}"#;
+        let parsed = parse_session_document(v3_raw.as_bytes()).unwrap();
+        let computed = crate::measure::compute_session_document(parsed).unwrap();
+        let out = serialize_session_document(&computed);
+        assert!(out.contains("\"folder_metric\":\"allocated_unique\""));
+        assert!(out.contains("\"watched_allocated_bytes\":[\"0\",\"4096\"]"));
+        assert!(out.contains("\"watched_final_change_bytes\":\"4096\""));
+        assert!(out.contains("\"unexplained_final_bytes\":\"1024\""));
+
+        let saved_in = serialize_session_input_document(&computed);
+        assert!(!saved_in.contains("summary"));
+        assert!(saved_in.contains("\"watched_allocated_bytes\":[\"0\",\"4096\"]"));
+        let reparsed = parse_session_document(saved_in.as_bytes()).unwrap();
+        assert_eq!(
+            crate::measure::compute_session_document(reparsed).unwrap(),
+            computed
+        );
+
+        // v1 parser rejects v3.
+        assert_eq!(
+            parse_session_input(v3_raw.as_bytes()),
+            Err(CoreError::InvalidSchema)
+        );
+        // v2-shaped object with version 3 fails.
+        let v2_as_v3 = br#"{"version":3,"samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":1,"unreadable_dirs":0,"cloud_only_files":0,"complete":true}]}]}"#;
+        assert_eq!(
+            parse_session_document(v2_as_v3),
+            Err(CoreError::InvalidSchema)
+        );
+        // Wrong folder_metric rejected.
+        let bad_metric = br#"{"version":3,"folder_metric":"logical","samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":1,"unreadable_dirs":0,"cloud_only_files":0,"complete":true}]}],"watched_allocated_bytes":["1"]}"#;
+        assert_eq!(
+            parse_session_document(bad_metric),
+            Err(CoreError::InvalidSchema)
+        );
+        // v2 rejects folder_metric and watched_allocated_bytes.
+        let v2_metric = br#"{"version":2,"folder_metric":"allocated_unique","samples":[{"elapsed_ms":0,"available_bytes":"1"},{"elapsed_ms":1,"available_bytes":"1"}],"folders":[{"label":"a","observations":[{"started_ms":0,"finished_ms":1,"bytes":"1","files":1,"unreadable_dirs":0,"cloud_only_files":0,"complete":true}]}]}"#;
+        assert_eq!(
+            parse_session_document(v2_metric),
             Err(CoreError::InvalidSchema)
         );
     }

@@ -7,6 +7,7 @@ import {
   classifyStillUsed,
   formatDecimalGb,
   formatElapsedMs,
+  formatFolderCoverage,
   formatReturned,
   formatSignedUsageGb,
   formatUsageGb,
@@ -102,4 +103,62 @@ test('buildChartPoints keeps null breaks and validateDurationInput enforces 1..3
   for (const bad of ['', '0', '01', '301', '-5', '15.5', '1e2', 'abc']) {
     assert.equal(validateDurationInput(bad), null)
   }
+})
+
+test('formatFolderCoverage distinguishes final status from earlier incomplete scans', () => {
+  const mk = (complete, unreadableDirs = 0, cloudOnlyFiles = 0) => ({
+    complete,
+    unreadableDirs,
+    cloudOnlyFiles,
+  })
+
+  // All complete (with and without cloud-only exclusions)
+  assert.equal(formatFolderCoverage({observations: [mk(true), mk(true)]}), 'Complete')
+  assert.equal(
+    formatFolderCoverage({observations: [mk(true, 0, 3), mk(true, 0, 3)]}),
+    'Complete · 3 cloud-only excluded'
+  )
+  assert.equal(
+    formatFolderCoverage({observations: [mk(true, 0, 2), mk(true, 0, 3)]}),
+    'Complete · up to 3 cloud-only excluded'
+  )
+
+  // Single-scan cases
+  assert.equal(formatFolderCoverage({observations: [mk(true)]}), 'Complete')
+  assert.equal(formatFolderCoverage({observations: [mk(true, 0, 1)]}), 'Complete · 1 cloud-only excluded')
+  assert.equal(
+    formatFolderCoverage({observations: [mk(false, 2, 4)]}),
+    'Incomplete · 2 unreadable dirs · 4 cloud-only excluded'
+  )
+  assert.equal(formatFolderCoverage({observations: [mk(false, 0, 0)]}), 'Incomplete')
+
+  // Incomplete first (complete at finish, baseline incomplete)
+  assert.equal(
+    formatFolderCoverage({observations: [mk(false, 1), mk(true), mk(true)]}),
+    'Complete at finish (incomplete start) · 1 of 3 scans incomplete · 1 unreadable dir'
+  )
+
+  // Incomplete middle (matches the saved 22-scan demo)
+  const demoObs = Array.from({length: 22}, (_, i) => (i === 4 ? mk(false, 1) : mk(true)))
+  assert.equal(
+    formatFolderCoverage({observations: demoObs}),
+    'Complete at finish · 1 of 22 scans incomplete · 1 unreadable dir'
+  )
+  // Incomplete middle with cloud-only exclusions and zero unreadable dirs (e.g. budget hit)
+  assert.equal(
+    formatFolderCoverage({observations: [mk(true, 0, 2), mk(false, 0, 5), mk(true, 0, 3)]}),
+    'Complete at finish · 1 of 3 scans incomplete · up to 5 cloud-only excluded'
+  )
+
+  // Incomplete final
+  assert.equal(
+    formatFolderCoverage({observations: [mk(true), mk(true), mk(false, 1, 2)]}),
+    'Incomplete at finish · 1 of 3 scans incomplete · 1 unreadable dir · 2 cloud-only excluded'
+  )
+
+  // Both first and final incomplete with varying unreadable counts
+  assert.equal(
+    formatFolderCoverage({observations: [mk(false, 1), mk(false, 2)]}),
+    'Incomplete at finish · 2 of 2 scans incomplete · up to 2 unreadable dirs'
+  )
 })

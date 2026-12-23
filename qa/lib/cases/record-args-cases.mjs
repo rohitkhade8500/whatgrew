@@ -1,15 +1,9 @@
-// Process-level checks for `whatgrew record` inputs that must fail during argument parsing (review finding F11).
+// Process-level checks for `whatgrew record` inputs that must fail during argument parsing (review finding F11 + M7).
 //
-// Safety rule: no case passes a valid drive together with valid seconds (valid per contracts/README.md:
-// a drive letter and colon, and 1 to 300 seconds in plain decimal). Every case has an invalid drive,
-// invalid seconds, or leaves a flag out. A correct binary fails during argument parsing and never
-// samples a disk. A faulty parser that accepts the bad value would start a read-only recording,
-// and the 3 s timeout kills it. assertRejected then fails the case with "process timed out".
-//   seconds cases:  valid drive `C:`, invalid seconds, so the seconds rule alone must reject.
-//   drive cases:    invalid drive, seconds 15, so the drive rule alone must reject.
-//   missing and duplicate cases: the other flag is left out.
-// Rust unit tests in core/src/main.rs check the parsed error values. This file checks the process
-// exit status, stdout and stderr.
+// Safety rule: no case passes a valid platform target together with valid seconds (1 to 300 in
+// plain decimal). Every case uses an invalid target, invalid seconds, wrong-platform flag,
+// conflicting flags, or omits a required flag. A correct binary fails during argument parsing
+// and never samples a disk.
 import { runCli, pathLeakTokens } from '../runner.mjs';
 import { assertRejected } from '../checks.mjs';
 import { ENV_CANARY } from './support.mjs';
@@ -31,7 +25,7 @@ const reject = (id, title, args, canaries = []) => ({
 });
 
 export function recordArgCases() {
-  return [
+  const cases = [
     reject('record-seconds-0', 'record --drive C: --seconds 0', ['--drive', 'C:', '--seconds', '0']),
     reject('record-seconds-301', 'record --drive C: --seconds 301', ['--drive', 'C:', '--seconds', '301']),
     reject('record-seconds-leading-zero', 'record --drive C: --seconds 015', ['--drive', 'C:', '--seconds', '015']),
@@ -42,4 +36,23 @@ export function recordArgCases() {
     reject('record-duplicate-drive', 'record --drive C: --drive C: (no seconds)', ['--drive', 'C:', '--drive', 'C:']),
     reject('record-duplicate-seconds', 'record --seconds 15 --seconds 15 (no drive)', ['--seconds', '15', '--seconds', '15']),
   ];
+
+  if (process.platform === 'win32') {
+    cases.push(
+      reject('record-wrong-platform-volume', 'record --volume /tmp --seconds 15 rejected on Windows', ['--volume', '/tmp', '--seconds', '15'], ['/tmp']),
+      reject('record-conflicting-drive-volume', 'record --drive C: --volume /tmp --seconds 15 rejected', ['--drive', 'C:', '--volume', '/tmp', '--seconds', '15'], ['/tmp']),
+    );
+  } else if (process.platform === 'linux' || process.platform === 'darwin') {
+    cases.push(
+      reject('record-wrong-platform-drive', 'record --drive C: --seconds 15 rejected on Unix', ['--drive', 'C:', '--seconds', '15']),
+      reject('record-conflicting-volume-drive', 'record --volume / --drive C: --seconds 15 rejected', ['--volume', '/', '--drive', 'C:', '--seconds', '15']),
+      reject('record-volume-relative', 'record --volume relative/canary --seconds 15 rejected', ['--volume', 'relative/canary', '--seconds', '15'], ['relative/canary']),
+      reject('record-volume-empty', 'record --volume "" --seconds 15 rejected', ['--volume', '', '--seconds', '15']),
+      reject('record-volume-seconds-0', 'record --volume / --seconds 0 rejected', ['--volume', '/', '--seconds', '0']),
+      reject('record-volume-seconds-301', 'record --volume / --seconds 301 rejected', ['--volume', '/', '--seconds', '301']),
+      reject('record-volume-duplicate', 'record --volume / --volume / (no seconds) rejected', ['--volume', '/', '--volume', '/']),
+    );
+  }
+
+  return cases;
 }

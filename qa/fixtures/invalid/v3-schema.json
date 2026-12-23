@@ -1,0 +1,130 @@
+[
+  {
+    "id": "v3-version-4",
+    "reason": "version.invalid",
+    "why": "Unsupported version 4",
+    "text": "{\"version\":4,\"samples\":[@S0@,@S1@]}"
+  },
+  {
+    "id": "v3-missing-folder-metric",
+    "reason": "schema.missing_field",
+    "why": "v3 requires folder_metric",
+    "text": "{\"version\":3,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-missing-watched-allocated",
+    "reason": "schema.missing_field",
+    "why": "v3 requires watched_allocated_bytes",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v3-metric-logical",
+    "reason": "folder_metric.invalid",
+    "why": "v3 requires folder_metric to equal allocated_unique",
+    "text": "{\"version\":3,\"folder_metric\":\"logical\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-metric-number",
+    "reason": "folder_metric.invalid",
+    "why": "folder_metric must be a string",
+    "text": "{\"version\":3,\"folder_metric\":1,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-metric-on-v2",
+    "reason": "schema.unknown_field",
+    "why": "v2 rejects folder_metric",
+    "text": "{\"version\":2,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}]}"
+  },
+  {
+    "id": "v3-watched-on-v2",
+    "reason": "schema.unknown_field",
+    "why": "v2 rejects watched_allocated_bytes",
+    "text": "{\"version\":2,\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-duplicate-folder-metric",
+    "reason": "schema.duplicate_field",
+    "why": "Duplicate folder_metric key",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-watched-not-array",
+    "reason": "watched_allocated.not_array",
+    "why": "watched_allocated_bytes must be an array",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":\"4096\"}"
+  },
+  {
+    "id": "v3-watched-empty",
+    "reason": "watched_allocated.count_low",
+    "why": "watched_allocated_bytes must be nonempty",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[]}"
+  },
+  {
+    "id": "v3-watched-length-mismatch",
+    "reason": "watched_allocated.length_mismatch",
+    "why": "watched_allocated_bytes length must match folder observation count",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\",\"4096\"]}"
+  },
+  {
+    "id": "v3-folder-length-mismatch",
+    "reason": "watched_allocated.length_mismatch",
+    "why": "All folders must have equal observation count matching watched_allocated_bytes",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true},{\"started_ms\":20,\"finished_ms\":30,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\",\"4096\"]}"
+  },
+  {
+    "id": "v3-union-leading-zero",
+    "reason": "watched_allocated_bytes.format",
+    "why": "Union byte string must be canonical unsigned decimal",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"04096\"]}"
+  },
+  {
+    "id": "v3-union-number",
+    "reason": "watched_allocated_bytes.type",
+    "why": "Union entry must be a string or null",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[4096]}"
+  },
+  {
+    "id": "v3-union-below-max",
+    "reason": "watched_allocated.out_of_bounds",
+    "why": "Union cannot be smaller than the largest individual folder total",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"8192\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-union-above-sum",
+    "reason": "watched_allocated.out_of_bounds",
+    "why": "Union cannot exceed the sum of individual folder totals",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"8193\"]}"
+  },
+  {
+    "id": "v3-union-nonnull-while-incomplete",
+    "reason": "watched_allocated.nonnull_while_incomplete",
+    "why": "Union must be null when any folder in that batch is incomplete",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]},{\"label\":\"b\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":null,\"files\":0,\"unreadable_dirs\":1,\"cloud_only_files\":0,\"complete\":false}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "v3-union-null-while-complete",
+    "reason": "watched_allocated.null_while_complete",
+    "why": "Union cannot be null when all folders in that batch are complete",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[null]}"
+  },
+  {
+    "id": "v3-obs-unreadable-while-complete",
+    "reason": "obs.unreadable_while_complete",
+    "why": "complete cannot be true when unreadable_dirs > 0 in v3",
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":1,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "privacy-v3-folder-metric",
+    "reason": "folder_metric.invalid",
+    "why": "Synthetic canary in folder_metric must not appear in stderr",
+    "canaries": ["canary_v3_metric_qa9"],
+    "text": "{\"version\":3,\"folder_metric\":\"canary_v3_metric_qa9\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"4096\"]}"
+  },
+  {
+    "id": "privacy-v3-watched-bytes",
+    "reason": "watched_allocated_bytes.format",
+    "why": "Synthetic canary in watched_allocated_bytes must not appear in stderr",
+    "canaries": ["canary_v3_union_qa9"],
+    "text": "{\"version\":3,\"folder_metric\":\"allocated_unique\",\"samples\":[@S0@,@S1@],\"folders\":[{\"label\":\"a\",\"observations\":[{\"started_ms\":0,\"finished_ms\":10,\"bytes\":\"4096\",\"files\":1,\"unreadable_dirs\":0,\"cloud_only_files\":0,\"complete\":true}]}],\"watched_allocated_bytes\":[\"canary_v3_union_qa9\"]}"
+  }
+]

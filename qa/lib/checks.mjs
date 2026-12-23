@@ -19,8 +19,10 @@ const kinds = (node) => node.members.map(([key]) => key);
 
 const V1_TOP = ['samples', 'summary', 'version'];
 const V2_TOP = ['folders', 'samples', 'summary', 'version'];
+const V3_TOP = ['folder_metric', 'folders', 'samples', 'summary', 'version', 'watched_allocated_bytes'];
 const V1_SUMMARY = ['incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes'];
 const V2_SUMMARY = ['folders', 'incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes', 'unexplained_final_bytes'];
+const V3_SUMMARY = ['folders', 'incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes', 'unexplained_final_bytes', 'watched_final_change_bytes'];
 const OBS_KEYS = ['bytes', 'cloud_only_files', 'complete', 'files', 'finished_ms', 'started_ms', 'unreadable_dirs'];
 
 function assertNullableDecimal(node, pattern, name) {
@@ -34,13 +36,14 @@ export function assertSuccessShape(stdout) {
   assert.equal(root.type, 'object', 'stdout must be one JSON object');
   const versionNode = field(root, 'version');
   assert.ok(versionNode && versionNode.type === 'number', 'version must be a number');
-  assert.ok(versionNode.lexeme === '1' || versionNode.lexeme === '2', 'version must be 1 or 2');
+  assert.ok(versionNode.lexeme === '1' || versionNode.lexeme === '2' || versionNode.lexeme === '3', 'version must be 1, 2, or 3');
   const isV2 = versionNode.lexeme === '2';
+  const isV3 = versionNode.lexeme === '3';
 
-  assert.deepEqual([...kinds(root)].sort(), isV2 ? V2_TOP : V1_TOP, 'top-level fields');
+  assert.deepEqual([...kinds(root)].sort(), isV3 ? V3_TOP : isV2 ? V2_TOP : V1_TOP, 'top-level fields');
   const summary = field(root, 'summary');
   assert.equal(summary.type, 'object', 'summary must be an object');
-  assert.deepEqual([...kinds(summary)].sort(), isV2 ? V2_SUMMARY : V1_SUMMARY, 'summary fields');
+  assert.deepEqual([...kinds(summary)].sort(), isV3 ? V3_SUMMARY : isV2 ? V2_SUMMARY : V1_SUMMARY, 'summary fields');
   assert.match(field(summary, 'peak_bytes').value ?? '', UINT, 'peak_bytes must be canonical unsigned');
   assert.equal(field(summary, 'peak_at_ms').type, 'number', 'peak_at_ms must be a number');
   assert.match(field(summary, 'peak_at_ms').lexeme, UINT, 'peak_at_ms must be an integer');
@@ -53,7 +56,18 @@ export function assertSuccessShape(stdout) {
     assert.deepEqual([...kinds(sample)].sort(), ['available_bytes', 'elapsed_ms'], 'sample fields');
     assert.match(field(sample, 'elapsed_ms').lexeme ?? '', UINT, 'elapsed_ms must be an integer literal');
   }
-  if (!isV2) return;
+  if (!isV2 && !isV3) return;
+
+  if (isV3) {
+    assert.equal(field(root, 'folder_metric').type, 'string', 'folder_metric must be a string');
+    assert.equal(field(root, 'folder_metric').value, 'allocated_unique', 'folder_metric must be allocated_unique');
+    assertNullableDecimal(field(summary, 'watched_final_change_bytes'), SINT, 'watched_final_change_bytes');
+    const watched = field(root, 'watched_allocated_bytes');
+    assert.equal(watched.type, 'array', 'watched_allocated_bytes must be an array');
+    for (const item of watched.items) {
+      assertNullableDecimal(item, UINT, 'watched_allocated_bytes entry');
+    }
+  }
 
   assertNullableDecimal(field(summary, 'unexplained_final_bytes'), SINT, 'unexplained_final_bytes');
   const summaryFolders = field(summary, 'folders');
@@ -97,7 +111,12 @@ export function assertSessionEqual(actual, expected, label = 'result') {
     return a.elapsed_ms !== s.elapsed_ms || a.available_bytes !== s.available_bytes;
   });
   assert.equal(bad, -1, `${label}: sample ${bad} was not preserved as given`);
-  if (expected.version === 2) {
+  if (expected.version === 3) {
+    assert.equal(actual.folder_metric, expected.folder_metric, `${label}: folder_metric`);
+    assert.deepEqual(actual.folders, expected.folders, `${label}: folders were not preserved as given`);
+    assert.deepEqual(actual.watched_allocated_bytes, expected.watched_allocated_bytes, `${label}: watched_allocated_bytes were not preserved as given`);
+    assert.deepEqual(Object.keys(actual).sort(), V3_TOP, `${label}: top-level fields`);
+  } else if (expected.version === 2) {
     assert.deepEqual(actual.folders, expected.folders, `${label}: folders were not preserved as given`);
     assert.deepEqual(Object.keys(actual).sort(), V2_TOP, `${label}: top-level fields`);
   } else {

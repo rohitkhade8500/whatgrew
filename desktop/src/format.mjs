@@ -140,6 +140,62 @@ export function buildChartPoints(timeline) {
 }
 
 /**
+ * Summarizes folder scan coverage from raw observations, distinguishing the
+ * final scan outcome from earlier incomplete scans while preserving unreadable
+ * directory counts and cloud-only exclusions.
+ */
+export function formatFolderCoverage(folder) {
+  const obs = Array.isArray(folder?.observations) ? folder.observations : []
+  if (obs.length === 0) {
+    return 'No scans'
+  }
+  const total = obs.length
+  const incompleteCount = obs.filter((o) => !o.complete).length
+  const firstComplete = Boolean(obs[0].complete)
+  const lastComplete = Boolean(obs.at(-1).complete)
+  const maxUnreadable = obs.reduce(
+    (max, o) => (o.unreadableDirs > max ? o.unreadableDirs : max),
+    0
+  )
+  const nonZeroUnreadable = obs.filter((o) => o.unreadableDirs > 0).map((o) => o.unreadableDirs)
+  const unreadableVaries =
+    nonZeroUnreadable.length > 1 && Math.min(...nonZeroUnreadable) !== maxUnreadable
+
+  const maxCloudOnly = obs.reduce(
+    (max, o) => (o.cloudOnlyFiles > max ? o.cloudOnlyFiles : max),
+    0
+  )
+  const nonZeroCloudOnly = obs.filter((o) => o.cloudOnlyFiles > 0).map((o) => o.cloudOnlyFiles)
+  const cloudOnlyVaries =
+    nonZeroCloudOnly.length > 1 && Math.min(...nonZeroCloudOnly) !== maxCloudOnly
+
+  const parts = []
+  if (incompleteCount === 0) {
+    parts.push('Complete')
+  } else if (total === 1) {
+    parts.push('Incomplete')
+  } else if (!lastComplete) {
+    parts.push(`Incomplete at finish · ${incompleteCount} of ${total} scans incomplete`)
+  } else if (!firstComplete) {
+    parts.push(
+      `Complete at finish (incomplete start) · ${incompleteCount} of ${total} scans incomplete`
+    )
+  } else {
+    parts.push(`Complete at finish · ${incompleteCount} of ${total} scans incomplete`)
+  }
+
+  if (maxUnreadable > 0) {
+    const prefix = unreadableVaries ? 'up to ' : ''
+    parts.push(`${prefix}${maxUnreadable} unreadable ${maxUnreadable === 1 ? 'dir' : 'dirs'}`)
+  }
+  if (maxCloudOnly > 0) {
+    const prefix = cloudOnlyVaries ? 'up to ' : ''
+    parts.push(`${prefix}${maxCloudOnly} cloud-only excluded`)
+  }
+  return parts.join(' · ')
+}
+
+/**
  * Validates a user-entered duration string as a canonical integer from 1 through 300.
  */
 export function validateDurationInput(raw) {

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidFixtures, loadInvalidFixtures } from '../lib/fixtures.mjs';
-import { validateReplay, summarize, summarizeV2, expectedResult, LIMITS } from '../lib/model.mjs';
+import { validateReplay, summarize, summarizeV2, summarizeV3, expectedResult, LIMITS } from '../lib/model.mjs';
 import { binaryCases } from '../lib/cases/index.mjs';
 import { largeVShape, largeFlat, largeWithGaps, paddedDocument, tooManySamples, tooManyObservationsV2, deepNesting, hugeByteString } from '../lib/generators.mjs';
 import { assertSuccessShape } from '../lib/checks.mjs';
@@ -17,10 +17,11 @@ const UNSIGNED = /^(0|[1-9][0-9]*)$/;
 const SIGNED = /^(0|-?[1-9][0-9]*)$/;
 const V1_SUMMARY_KEYS = ['incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes'];
 const V2_SUMMARY_KEYS = ['folders', 'incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes', 'unexplained_final_bytes'];
+const V3_SUMMARY_KEYS = ['folders', 'incomplete', 'net_bytes', 'peak_at_ms', 'peak_bytes', 'returned_bytes', 'unexplained_final_bytes', 'watched_final_change_bytes'];
 const absBig = (n) => (n < 0n ? -n : n);
 
 // Spec identities taken from docs/session-contract.md and contracts/README.md. They do not call the oracle.
-function assertSpecIdentities({ version = 1, samples, folders, summary }) {
+function assertSpecIdentities({ version = 1, samples, folders, watched_allocated_bytes, summary }) {
   assert.match(summary.peak_bytes, UNSIGNED);
   assert.match(summary.net_bytes ?? '0', SIGNED);
   assert.match(summary.returned_bytes ?? '0', UNSIGNED);
@@ -45,7 +46,7 @@ function assertSpecIdentities({ version = 1, samples, folders, summary }) {
     assert.equal(BigInt(summary.returned_bytes), BigInt(last) - lowest, 'returned = final - lowest');
     assert.equal(BigInt(summary.peak_bytes), BigInt(summary.returned_bytes) + BigInt(summary.net_bytes), 'peak = returned + net');
   }
-  if (version !== 2) return;
+  if (version !== 2 && version !== 3) return;
 
   assert.equal(summary.folders.length, folders.length, 'summary.folders length');
   const twicePeak = 2n * BigInt(summary.peak_at_ms);
@@ -73,6 +74,40 @@ function assertSpecIdentities({ version = 1, samples, folders, summary }) {
       assert.equal(BigInt(out.final_change_bytes), BigInt(finalObs.bytes) - BigInt(first.bytes), `folder ${i} final_change_bytes`);
     }
   }
+  if (version === 3) {
+    assert.ok(Array.isArray(watched_allocated_bytes), 'watched_allocated_bytes must be an array');
+    for (const f of folders) {
+      assert.equal(f.observations.length, watched_allocated_bytes.length, 'folder observations length must match watched_allocated_bytes');
+    }
+    for (let k = 0; k < watched_allocated_bytes.length; k++) {
+      const anyIncomplete = folders.some((f) => !f.observations[k].complete);
+      if (anyIncomplete) {
+        assert.equal(watched_allocated_bytes[k], null, `batch ${k} union must be null`);
+      } else {
+        assert.match(watched_allocated_bytes[k], UNSIGNED, `batch ${k} union must be unsigned decimal`);
+        const u = BigInt(watched_allocated_bytes[k]);
+        const maxB = folders.reduce((m, f) => (BigInt(f.observations[k].bytes) > m ? BigInt(f.observations[k].bytes) : m), 0n);
+        const sumB = folders.reduce((s, f) => s + BigInt(f.observations[k].bytes), 0n);
+        assert.ok(u >= maxB && u <= sumB, `batch ${k} union out of [max, sum]`);
+      }
+    }
+    const firstU = watched_allocated_bytes[0];
+    const lastU = watched_allocated_bytes.at(-1);
+    if (firstU === null || lastU === null) {
+      assert.equal(summary.watched_final_change_bytes, null, 'watched_final_change_bytes must be null');
+    } else {
+      assert.match(summary.watched_final_change_bytes, SIGNED);
+      assert.equal(BigInt(summary.watched_final_change_bytes), BigInt(lastU) - BigInt(firstU));
+    }
+    if (summary.net_bytes === null || summary.watched_final_change_bytes === null) {
+      assert.equal(summary.unexplained_final_bytes, null, 'v3 unexplained_final_bytes must be null');
+    } else {
+      assert.match(summary.unexplained_final_bytes, SIGNED);
+      assert.equal(BigInt(summary.unexplained_final_bytes), BigInt(summary.net_bytes) - BigInt(summary.watched_final_change_bytes));
+    }
+    return;
+  }
+
   if (summary.net_bytes === null || summary.folders.some((f) => f.final_change_bytes === null)) {
     assert.equal(summary.unexplained_final_bytes, null, 'unexplained_final_bytes must be null');
   } else {
@@ -97,7 +132,8 @@ const REQUIRED = {
   'missing baseline': 'bytes-baseline-null',
   'repeated time': 'elapsed-repeats-first',
   'decreasing time': 'elapsed-decreasing',
-  'unsupported schema version': 'v2-version-3',
+  'unsupported schema version': 'v3-version-4',
+  'v2 shaped object with version 3 rejected': 'v2-version-3',
   'version 2 without folders': 'version-2',
   'malformed byte string': 'bytes-leading-zero',
   'unknown field': 'unknown-top-level-number',
@@ -111,6 +147,13 @@ const REQUIRED = {
   'v2 incomplete first observation': 'v2-incomplete-first-obs',
   'v2 incomplete last observation': 'v2-incomplete-last-obs',
   'v2 incomplete middle observation skipped': 'v2-incomplete-middle-obs',
+  'v2 complete with unreadable dirs rejected': 'v2-obs-unreadable-while-complete',
+  'v3 shared hard link union': 'v3-shared-hardlink-union',
+  'v3 reversed root order': 'v3-shared-hardlink-reversed',
+  'v3 unlink one leaves union': 'v3-unlink-one-keeps-union',
+  'v3 union below max rejected': 'v3-union-below-max',
+  'v3 union above sum rejected': 'v3-union-above-sum',
+  'v3 privacy canary in metric': 'privacy-v3-folder-metric',
   'v2 null volume net': 'v2-null-volume-net',
   'v2 unexplained negative': 'v2-unexplained-negative',
   'v2 unexplained above 2^53': 'v2-unexplained-above-2p53',
@@ -140,7 +183,13 @@ export function registerConsistencyTests() {
         assert.equal(parsed.ok, true, `oracle rejected a valid fixture (${parsed.reason})`);
         assert.equal(parsed.session.version, fixture.expected.version, 'version mismatch');
         assert.deepEqual(parsed.session.samples, fixture.expected.samples, 'expected samples differ from the input samples');
-        if (fixture.expected.version === 2) {
+        if (fixture.expected.version === 3) {
+          assert.equal(parsed.session.folder_metric, fixture.expected.folder_metric, 'folder_metric mismatch');
+          assert.deepEqual(parsed.session.folders, fixture.expected.folders, 'expected folders differ from the input folders');
+          assert.deepEqual(parsed.session.watched_allocated_bytes, fixture.expected.watched_allocated_bytes, 'expected watched_allocated_bytes differ');
+          assert.deepEqual(summarizeV3(parsed.session.samples, parsed.session.folders, parsed.session.watched_allocated_bytes), fixture.expected.summary, `hand calculation: ${fixture.derivation}`);
+          assert.deepEqual(Object.keys(fixture.expected.summary).sort(), V3_SUMMARY_KEYS);
+        } else if (fixture.expected.version === 2) {
           assert.deepEqual(parsed.session.folders, fixture.expected.folders, 'expected folders differ from the input folders');
           assert.deepEqual(summarizeV2(parsed.session.samples, parsed.session.folders), fixture.expected.summary, `hand calculation: ${fixture.derivation}`);
           assert.deepEqual(Object.keys(fixture.expected.summary).sort(), V2_SUMMARY_KEYS);

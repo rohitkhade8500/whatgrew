@@ -32,9 +32,32 @@ export function loadValidFixtures() {
   return readJsonFiles(path.join(FIXTURES_DIR, 'valid')).map((entry) => {
     const version = entry.version ?? 1;
     const samples = entry.samples.map(([elapsed_ms, available_bytes]) => ({ elapsed_ms, available_bytes }));
-    const payload = version === 2 ? { version: 2, samples, folders: entry.folders } : { version: 1, samples };
+    const payload =
+      version === 3
+        ? {
+            version: 3,
+            folder_metric: entry.folder_metric,
+            samples,
+            folders: entry.folders,
+            watched_allocated_bytes: entry.watched_allocated_bytes,
+          }
+        : version === 2
+          ? { version: 2, samples, folders: entry.folders }
+          : { version: 1, samples };
     const inputText = entry.inputRaw ?? JSON.stringify(payload, null, 2) + '\n';
-    const expected = version === 2 ? { version: 2, samples, folders: entry.folders, summary: entry.summary } : { version: 1, samples, summary: entry.summary };
+    const expected =
+      version === 3
+        ? {
+            version: 3,
+            folder_metric: entry.folder_metric,
+            samples,
+            folders: entry.folders,
+            watched_allocated_bytes: entry.watched_allocated_bytes,
+            summary: entry.summary,
+          }
+        : version === 2
+          ? { version: 2, samples, folders: entry.folders, summary: entry.summary }
+          : { version: 1, samples, summary: entry.summary };
     return {
       id: entry.id,
       file: entry.file,

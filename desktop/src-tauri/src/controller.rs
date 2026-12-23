@@ -5,10 +5,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+#[cfg(test)]
+use whatgrew::DriveLetter;
 use whatgrew::{
     parse_record_seconds, serialize_session_document, CancelToken, Cancellation, CoreError,
-    DriveLetter, RawSample, SampleObserver, ScanStatusObserver, SessionDocument, StopSignal,
-    StopToken,
+    RawSample, RecordingTarget, SampleObserver, ScanStatusObserver, SessionDocument, StopSignal,
+    StopToken, VolumeId,
 };
 
 const SHUTDOWN_POLL_SLICE: Duration = Duration::from_millis(10);
@@ -48,7 +50,8 @@ pub enum ControllerEvent {
 /// Injectable recording execution function for deterministic controller tests.
 pub type RecorderFn = Arc<
     dyn Fn(
-            DriveLetter,
+            &RecordingTarget,
+            &VolumeId,
             u64,
             &[PathBuf],
             &dyn Cancellation,
@@ -107,6 +110,7 @@ impl RecordingController {
             .unwrap_or(RecorderState::Failed)
     }
 
+    #[cfg(test)]
     pub fn start<F>(
         &self,
         drive_raw: &str,
@@ -118,6 +122,27 @@ impl RecordingController {
         F: FnMut(ControllerEvent) + Send + 'static,
     {
         let drive = DriveLetter::parse(drive_raw).map_err(CoreError::message)?;
+        let expected_id = VolumeId::new("test:win:c").expect("valid test volume id");
+        self.start_target_expecting(
+            RecordingTarget::WindowsDrive(drive),
+            expected_id,
+            seconds_raw,
+            folder_paths,
+            emit,
+        )
+    }
+
+    pub fn start_target_expecting<F>(
+        &self,
+        target: RecordingTarget,
+        expected_volume_id: VolumeId,
+        seconds_raw: &str,
+        folder_paths: Vec<PathBuf>,
+        emit: F,
+    ) -> Result<(), &'static str>
+    where
+        F: FnMut(ControllerEvent) + Send + 'static,
+    {
         let seconds = parse_record_seconds(seconds_raw).map_err(CoreError::message)?;
 
         let cancel = CancelToken::new();
@@ -160,7 +185,8 @@ impl RecordingController {
                 };
 
                 let outcome = recorder(
-                    drive,
+                    &target,
+                    &expected_volume_id,
                     seconds,
                     &folder_paths,
                     &thread_cancel,
@@ -364,7 +390,7 @@ mod tests {
     fn invalid_drive_and_duration_are_rejected_without_starting() {
         let called = Arc::new(AtomicBool::new(false));
         let called_clone = Arc::clone(&called);
-        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _, _| {
             called_clone.store(true, Ordering::SeqCst);
             Ok(sample_doc())
         }));
@@ -390,7 +416,7 @@ mod tests {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
-        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _, _| {
             let _ = entered_tx.send(());
             if let Ok(rx) = release_rx.lock() {
                 let _ = rx.recv();
@@ -423,7 +449,7 @@ mod tests {
     fn stop_signals_token_and_emits_samples_scan_status_and_finished() {
         let (entered_tx, entered_rx) = mpsc::channel();
         let controller =
-            RecordingController::new(Arc::new(move |_, _, _, _, stop, observer, scan| {
+            RecordingController::new(Arc::new(move |_, _, _, _, _, stop, observer, scan| {
                 let first = RawSample {
                     elapsed_ms: 0,
                     available_bytes: Some(100),
@@ -499,7 +525,7 @@ mod tests {
         let release_rx = Mutex::new(release_rx);
         let (exited_tx, exited_rx) = mpsc::channel();
         let controller =
-            RecordingController::new(Arc::new(move |_, _, _, cancel, _, observer, scan| {
+            RecordingController::new(Arc::new(move |_, _, _, _, cancel, _, observer, scan| {
                 observer.on_sample(&RawSample {
                     elapsed_ms: 0,
                     available_bytes: Some(100),
@@ -543,7 +569,7 @@ mod tests {
 
     #[test]
     fn failure_path_sets_failed_state_and_emits_static_message() {
-        let controller = RecordingController::new(Arc::new(|_, _, _, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(|_, _, _, _, _, _, _, _| {
             Err(CoreError::BaselineUnavailable)
         }));
 
@@ -576,7 +602,7 @@ mod tests {
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Mutex::new(release_rx);
-        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _| {
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _, _| {
             let _ = entered_tx.send(());
             if let Ok(rx) = release_rx.lock() {
                 let _ = rx.recv();
@@ -594,5 +620,158 @@ mod tests {
 
         assert!(elapsed < Duration::from_secs(1));
         assert_eq!(controller.state(), RecorderState::Idle);
+    }
+
+    #[test]
+    fn emits_v3_allocated_unique_payload_on_finish() {
+        use whatgrew::{
+            compute_session_v3, FolderInput, FolderObservation, SessionInputV3,
+            FOLDER_METRIC_ALLOCATED_UNIQUE, SCHEMA_VERSION_V3,
+        };
+
+        let controller = RecordingController::new(Arc::new(|_, _, _, _, _, _, _, _| {
+            let doc = compute_session_v3(SessionInputV3 {
+                version: SCHEMA_VERSION_V3,
+                folder_metric: FOLDER_METRIC_ALLOCATED_UNIQUE.to_string(),
+                samples: vec![
+                    RawSample {
+                        elapsed_ms: 0,
+                        available_bytes: Some(10_000),
+                    },
+                    RawSample {
+                        elapsed_ms: 1_000,
+                        available_bytes: Some(4_880),
+                    },
+                ],
+                folders: vec![
+                    FolderInput {
+                        label: "root-a".to_string(),
+                        observations: vec![
+                            FolderObservation {
+                                started_ms: 0,
+                                finished_ms: 10,
+                                bytes: Some(0),
+                                files: 0,
+                                unreadable_dirs: 0,
+                                cloud_only_files: 0,
+                                complete: true,
+                            },
+                            FolderObservation {
+                                started_ms: 990,
+                                finished_ms: 1_000,
+                                bytes: Some(4_096),
+                                files: 1,
+                                unreadable_dirs: 0,
+                                cloud_only_files: 0,
+                                complete: true,
+                            },
+                        ],
+                    },
+                    FolderInput {
+                        label: "root-b".to_string(),
+                        observations: vec![
+                            FolderObservation {
+                                started_ms: 10,
+                                finished_ms: 20,
+                                bytes: Some(0),
+                                files: 0,
+                                unreadable_dirs: 0,
+                                cloud_only_files: 0,
+                                complete: true,
+                            },
+                            FolderObservation {
+                                started_ms: 1_000,
+                                finished_ms: 1_010,
+                                bytes: Some(4_096),
+                                files: 1,
+                                unreadable_dirs: 0,
+                                cloud_only_files: 0,
+                                complete: true,
+                            },
+                        ],
+                    },
+                ],
+                watched_allocated_bytes: vec![Some(0), Some(4_096)],
+            })
+            .expect("valid v3 session");
+            Ok(SessionDocument::V3(doc))
+        }));
+
+        let (done_tx, done_rx) = mpsc::channel();
+        controller
+            .start("C:", "15", vec![], move |ev| {
+                let _ = done_tx.send(ev);
+            })
+            .unwrap();
+
+        let event = done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let ControllerEvent::Finished(json) = event else {
+            panic!("expected Finished event");
+        };
+        assert!(json.contains("\"version\":3"));
+        assert!(json.contains("\"folder_metric\":\"allocated_unique\""));
+        assert!(json.contains("\"watched_final_change_bytes\":\"4096\""));
+        assert!(json.contains("\"unexplained_final_bytes\":\"1024\""));
+    }
+
+    #[test]
+    fn unix_volume_target_starts_and_finishes_without_drive_letter() {
+        let expected_id = VolumeId::new("linux:8:1:42").unwrap();
+        let expected_clone = expected_id.clone();
+        let controller =
+            RecordingController::new(Arc::new(move |target, vol_id, _, _, _, _, _, _| {
+                assert!(target.as_unix_path().is_some());
+                assert_eq!(vol_id, &expected_clone);
+                Ok(sample_doc())
+            }));
+
+        let target = RecordingTarget::parse_unix_path(std::ffi::OsStr::new("/mnt/work")).unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        controller
+            .start_target_expecting(target, expected_id, "15", vec![], move |ev| {
+                let _ = done_tx.send(ev);
+            })
+            .unwrap();
+
+        let event = done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(event, ControllerEvent::Finished(_)));
+        assert_eq!(controller.state(), RecorderState::Finished);
+    }
+
+    #[test]
+    fn volume_changed_error_transitions_failed_and_allows_recovery_restart() {
+        let fail_first = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&fail_first);
+        let controller = RecordingController::new(Arc::new(move |_, _, _, _, _, _, _, _| {
+            if flag.swap(false, Ordering::SeqCst) {
+                Err(CoreError::VolumeChanged)
+            } else {
+                Ok(sample_doc())
+            }
+        }));
+
+        let (tx1, rx1) = mpsc::channel();
+        controller
+            .start("C:", "15", vec![], move |ev| {
+                let _ = tx1.send(ev);
+            })
+            .unwrap();
+        assert_eq!(
+            rx1.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ControllerEvent::Failed(CoreError::VolumeChanged.message())
+        );
+        assert_eq!(controller.state(), RecorderState::Failed);
+
+        let (tx2, rx2) = mpsc::channel();
+        controller
+            .start("C:", "15", vec![], move |ev| {
+                let _ = tx2.send(ev);
+            })
+            .unwrap();
+        assert!(matches!(
+            rx2.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ControllerEvent::Finished(_)
+        ));
+        assert_eq!(controller.state(), RecorderState::Finished);
     }
 }
