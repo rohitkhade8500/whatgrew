@@ -764,9 +764,18 @@ function parsePorcelainZ(statusText) {
   return entries;
 }
 
+function canonicalizePath(p) {
+  const resolved = path.resolve(p);
+  try {
+    const real = fs.realpathSync.native(resolved);
+    return process.platform === "win32" ? real.toLowerCase() : real;
+  } catch {
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+}
+
 function isPathInsideDir(parentDir, candidatePath) {
-  const normalize = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
-  const rel = path.relative(normalize(parentDir), normalize(candidatePath));
+  const rel = path.relative(canonicalizePath(parentDir), canonicalizePath(candidatePath));
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
@@ -987,8 +996,9 @@ function main() {
       expectedGitSha,
     });
   } else if (postGitMeta.repoRoot && postGitMeta.dirtyPaths.length > 0) {
+    const canonicalRoot = canonicalizePath(postGitMeta.repoRoot);
     const unexpectedPostDirty = postGitMeta.dirtyPaths.filter(
-      (relPath) => !isPathInsideDir(outDir, path.join(postGitMeta.repoRoot, relPath)),
+      (relPath) => !isPathInsideDir(outDir, path.join(canonicalRoot, relPath)),
     );
     if (unexpectedPostDirty.length > 0 && !initialGitMeta.dirty) {
       throw new Error(
