@@ -931,3 +931,301 @@ test("enforces accurate Git provenance across clean CI, clean local, dirty, mism
     fs.rmSync(noGitDir, { recursive: true, force: true });
   }
 });
+
+test("requires consistent GITHUB_ACTIONS and GITHUB_SHA for clean-ci-test-only provenance", () => {
+  const { dir: repoDir, head } = initTempGitRepo("m18-prov-repo");
+  const bundleDir = makeTempDir("m18-prov-bundle");
+  const outRoot = makeTempDir("m18-prov-out");
+  const noGitDir = makeTempDir("m18-prov-nogit");
+  const conflictSha = "1".repeat(40) === head ? "2".repeat(40) : "1".repeat(40);
+  const cleanMeta = { gitRev: head, gitRevValid: true, dirty: false, dirtyPaths: [], gitError: null };
+  const dirtyMeta = { gitRev: head, gitRevValid: true, dirty: true, dirtyPaths: ["README.md"], gitError: null };
+  const unknownMeta = { gitRev: "unknown", gitRevValid: false, dirty: true, dirtyPaths: [], gitError: "Unable to read Git HEAD revision" };
+  const now = Date.now();
+
+  try {
+    writeFileWithMtime(path.join(bundleDir, "dmg/WhatGrew_0.1.0_aarch64.dmg"), buildMinimalDmg(), now);
+    const dmgArgs = [
+      "--platform",
+      "macos-arm64",
+      "--target",
+      "aarch64-apple-darwin",
+      "--bundle-dir",
+      bundleDir,
+      "--min-mtime-ms",
+      String(now - 1000),
+      "--copy-artifacts",
+    ];
+
+    // --- Direct unit matrix (all 15 scenarios) ---
+    // 1. Clean local without CI env
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv() }),
+      { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" },
+    );
+    // 2. Dirty local
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: dirtyMeta, env: makeCleanEnv() }),
+      { hostedCi: false, ciVerified: false, buildKind: "dirty-local-test-only" },
+    );
+    // 3. Clean local with --require-clean-ci (Defect A)
+    assert.throws(
+      () => evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv(), requireCleanCi: true }),
+      /GITHUB_ACTIONS=true/,
+    );
+    // 4. Missing GITHUB_ACTIONS with matching CLI SHA (Defect A with CLI SHA)
+    assert.throws(
+      () => evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv(), requireCleanCi: true, expectedGitSha: head }),
+      /GITHUB_ACTIONS=true/,
+    );
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv(), requireCleanCi: false, expectedGitSha: head }),
+      { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" },
+    );
+    // 5. GITHUB_ACTIONS=false
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "false", GITHUB_SHA: head }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /GITHUB_ACTIONS=true/,
+    );
+    assert.deepEqual(
+      evaluateSourceProvenance({
+        gitMeta: cleanMeta,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "false", GITHUB_SHA: head }),
+        requireCleanCi: false,
+      }),
+      { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" },
+    );
+    // 6. GITHUB_ACTIONS=true with missing GITHUB_SHA (even with matching CLI SHA)
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true" }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /GITHUB_SHA/,
+    );
+    // 7. GITHUB_ACTIONS=true with malformed GITHUB_SHA (even with matching CLI SHA)
+    for (const badEnvSha of ["not-a-sha", head.toUpperCase(), head.slice(0, 39), ` ${head} `]) {
+      assert.throws(
+        () =>
+          evaluateSourceProvenance({
+            gitMeta: cleanMeta,
+            env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: badEnvSha }),
+            requireCleanCi: true,
+            expectedGitSha: head,
+          }),
+        /GITHUB_SHA/,
+      );
+    }
+    // 8. Valid env SHA matching Git HEAD (no CLI SHA)
+    assert.deepEqual(
+      evaluateSourceProvenance({
+        gitMeta: cleanMeta,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+      }),
+      { hostedCi: true, ciVerified: true, buildKind: "clean-ci-test-only" },
+    );
+    // 9. Env SHA conflicting with Git HEAD (no CLI SHA)
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+        }),
+      /GITHUB_SHA/,
+    );
+    // 10. Env SHA conflicting with Git HEAD while CLI SHA matches HEAD (Defect B)
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /GITHUB_SHA/,
+    );
+    // 11. CLI SHA conflicting with Git HEAD while env SHA matches HEAD
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+          requireCleanCi: true,
+          expectedGitSha: conflictSha,
+        }),
+      /--expected-git-sha/,
+    );
+    // 12. Env SHA, CLI SHA, and Git HEAD all match
+    assert.deepEqual(
+      evaluateSourceProvenance({
+        gitMeta: cleanMeta,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        requireCleanCi: true,
+        expectedGitSha: head,
+      }),
+      { hostedCi: true, ciVerified: true, buildKind: "clean-ci-test-only" },
+    );
+    // 13. Dirty hosted source
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: dirtyMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /dirty/i,
+    );
+    // 14. Missing Git metadata (local truthful; strict CI fails)
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: unknownMeta, env: makeCleanEnv() }),
+      { hostedCi: false, ciVerified: false, buildKind: "dirty-local-test-only" },
+    );
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: unknownMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+          requireCleanCi: true,
+        }),
+      /Unable to read Git HEAD revision/,
+    );
+
+    // --- Spawned CLI end-to-end matrix (including Defect A, Defect B, and no-provenance-on-failure) ---
+    const cliCases = [
+      {
+        name: "cli-clean-local-no-ci",
+        cwd: repoDir,
+        env: makeCleanEnv(),
+        extraArgs: [],
+        expectStatus: 0,
+        expectKind: "clean-local-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-local-cli-sha-only",
+        cwd: repoDir,
+        env: makeCleanEnv(),
+        extraArgs: ["--expected-git-sha", head],
+        expectStatus: 0,
+        expectKind: "clean-local-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-defect-a-strict-without-github-actions",
+        cwd: repoDir,
+        env: makeCleanEnv(),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_ACTIONS=true/,
+      },
+      {
+        name: "cli-github-actions-false-strict",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "false", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_ACTIONS=true/,
+      },
+      {
+        name: "cli-missing-github-sha-with-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true" }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-malformed-github-sha-with-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: "abc123" }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-env-sha-matches-no-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: [],
+        expectStatus: 0,
+        expectKind: "clean-ci-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-env-sha-conflict-no-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+        extraArgs: [],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-defect-b-env-sha-conflict-cli-sha-matches",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-cli-sha-conflict-env-sha-matches",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", conflictSha],
+        expectStatus: 1,
+        expectError: /--expected-git-sha/,
+      },
+      {
+        name: "cli-all-match-ci",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 0,
+        expectKind: "clean-ci-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-no-git-strict",
+        cwd: noGitDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /Unable to read Git HEAD revision/,
+      },
+    ];
+
+    for (const tc of cliCases) {
+      const outDir = path.join(outRoot, tc.name);
+      const run = runVerifyCli([...dmgArgs, "--out-dir", outDir, ...tc.extraArgs], {
+        cwd: tc.cwd,
+        env: tc.env,
+      });
+      assert.equal(run.status, tc.expectStatus, `${tc.name}: stdout=${run.stdout} stderr=${run.stderr}`);
+      const provPath = path.join(outDir, "provenance.json");
+      if (tc.expectStatus === 0) {
+        const prov = JSON.parse(fs.readFileSync(provPath, "utf8"));
+        assert.equal(prov.buildKind, tc.expectKind, tc.name);
+        assert.equal(prov.dirty, tc.expectDirty, tc.name);
+        assert.equal(prov.signingStatus, "unsigned-unnotarized-test-only", tc.name);
+      } else {
+        assert.match(run.stderr, tc.expectError, tc.name);
+        assert.equal(fs.existsSync(provPath), false, `${tc.name} must not write provenance.json`);
+      }
+    }
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(bundleDir, { recursive: true, force: true });
+    fs.rmSync(outRoot, { recursive: true, force: true });
+    fs.rmSync(noGitDir, { recursive: true, force: true });
+  }
+});

@@ -838,7 +838,13 @@ export function readGitMetadata({ cwd = process.cwd() } = {}) {
 }
 
 /**
- * Validates source integrity for hosted CI builds and returns the truthful buildKind.
+ * Validates source integrity and environment variable consistency, returning the
+ * truthful buildKind. Checking `GITHUB_ACTIONS` and `GITHUB_SHA` enforces
+ * consistency between environment metadata and Git HEAD; it is not cryptographic
+ * proof of CI origin.
+ *
+ * `--require-clean-ci` is a requirement that must be satisfied, never evidence
+ * that execution is occurring inside GitHub Actions.
  */
 export function evaluateSourceProvenance({
   gitMeta,
@@ -846,27 +852,41 @@ export function evaluateSourceProvenance({
   requireCleanCi = false,
   expectedGitSha = null,
 }) {
-  const hostedCi = Boolean(requireCleanCi || env.GITHUB_ACTIONS === "true");
-  const resolvedExpectedSha = expectedGitSha ?? (hostedCi ? env.GITHUB_SHA || null : null);
+  const isGitHubActions = env.GITHUB_ACTIONS === "true";
+  const envSha =
+    typeof env.GITHUB_SHA === "string" && env.GITHUB_SHA.length > 0
+      ? env.GITHUB_SHA
+      : null;
 
   if (expectedGitSha !== null && !isValidGitSha(expectedGitSha)) {
     throw new Error("Expected Git SHA must be a valid 40-character lowercase hex commit SHA");
   }
 
-  if (hostedCi) {
+  if (requireCleanCi && !isGitHubActions) {
+    throw new Error(
+      "Hosted CI provenance check failed: --require-clean-ci requires GITHUB_ACTIONS=true",
+    );
+  }
+
+  if (isGitHubActions) {
     if (gitMeta.gitError || !gitMeta.gitRevValid || !isValidGitSha(gitMeta.gitRev)) {
       throw new Error(
         `Hosted CI provenance check failed: ${gitMeta.gitError || "invalid or unknown Git revision"}`,
       );
     }
-    if (!isValidGitSha(resolvedExpectedSha)) {
+    if (!isValidGitSha(envSha)) {
       throw new Error(
-        "Hosted CI provenance check failed: missing or invalid GITHUB_SHA / --expected-git-sha",
+        "Hosted CI provenance check failed: missing or invalid GITHUB_SHA",
       );
     }
-    if (gitMeta.gitRev !== resolvedExpectedSha) {
+    if (gitMeta.gitRev !== envSha) {
       throw new Error(
-        `Hosted CI provenance check failed: HEAD (${gitMeta.gitRev}) does not match expected SHA (${resolvedExpectedSha})`,
+        `Hosted CI provenance check failed: HEAD (${gitMeta.gitRev}) does not match GITHUB_SHA (${envSha})`,
+      );
+    }
+    if (expectedGitSha !== null && gitMeta.gitRev !== expectedGitSha) {
+      throw new Error(
+        `Hosted CI provenance check failed: HEAD (${gitMeta.gitRev}) does not match --expected-git-sha (${expectedGitSha})`,
       );
     }
     if (gitMeta.dirty) {
@@ -877,9 +897,9 @@ export function evaluateSourceProvenance({
     return { hostedCi: true, ciVerified: true, buildKind: "clean-ci-test-only" };
   }
 
-  if (resolvedExpectedSha !== null && (!gitMeta.gitRevValid || gitMeta.gitRev !== resolvedExpectedSha)) {
+  if (expectedGitSha !== null && (!gitMeta.gitRevValid || gitMeta.gitRev !== expectedGitSha)) {
     throw new Error(
-      `Source provenance check failed: HEAD (${gitMeta.gitRev}) does not match expected SHA (${resolvedExpectedSha})`,
+      `Source provenance check failed: HEAD (${gitMeta.gitRev}) does not match --expected-git-sha (${expectedGitSha})`,
     );
   }
 
