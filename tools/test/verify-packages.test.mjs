@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   buildProvenance,
+  evaluateSourceProvenance,
   formatSha256Sums,
   inspectArtifactContent,
   inspectPeBinary,
+  readGitMetadata,
   validateBundleDir,
   verifySha256Sums,
 } from "../verify-packages.mjs";
+
+const VERIFY_CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../verify-packages.mjs");
 
 function makeTempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `whatgrew-pkg-test-${tag}-`));
@@ -541,5 +547,685 @@ test("generates portable SHA256SUMS and rejects corrupt, missing, duplicate, or 
     assert.equal(JSON.stringify(prov).includes(dir), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function initTempGitRepo(tag) {
+  const dir = makeTempDir(tag);
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test User"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: dir });
+  writeFileWithMtime(path.join(dir, "README.md"), "# temp\n");
+  execFileSync("git", ["add", "README.md"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+  return { dir, head };
+}
+
+function makeCleanEnv(overrides = {}) {
+  const env = { ...process.env };
+  delete env.CI;
+  delete env.GITHUB_ACTIONS;
+  delete env.GITHUB_SHA;
+  return { ...env, ...overrides };
+}
+
+function runVerifyCli(args, { cwd, env = makeCleanEnv() }) {
+  return spawnSync(process.execPath, [VERIFY_CLI, ...args], {
+    cwd,
+    env,
+    encoding: "utf8",
+  });
+}
+
+function writeLinuxBundle(bundleDir, { mtimeMs = Date.now(), includeDeb = true, includeApp = true, debBuf = null, appBuf = null, debName = "WhatGrew_0.1.0_amd64.deb", appName = "WhatGrew_0.1.0_amd64.AppImage" } = {}) {
+  if (includeDeb) {
+    writeFileWithMtime(path.join(bundleDir, "deb", debName), debBuf || buildMinimalDeb(), mtimeMs);
+  }
+  if (includeApp) {
+    writeFileWithMtime(path.join(bundleDir, "appimage", appName), appBuf || buildMinimalAppImage(), mtimeMs);
+  }
+}
+
+test("handles known Linux AppImage bundler helpers without weakening package validation", () => {
+  const now = Date.now();
+
+  // 1. Valid DEB + valid AppImage alongside both observed helpers (plus CLI output check)
+  const bothHelpersDir = makeTempDir("linux-helpers-ok");
+  const outDir = makeTempDir("linux-helpers-out");
+  try {
+    const bundleDir = path.join(bothHelpersDir, "bundle");
+    writeLinuxBundle(bundleDir, { mtimeMs: now });
+    writeFileWithMtime(path.join(bundleDir, "appimage/linuxdeploy-07333c6-x86_64.AppImage"), buildMinimalAppImage(), now);
+    writeFileWithMtime(path.join(bundleDir, "appimage/linuxdeploy-plugin-appimage.AppImage"), buildMinimalAppImage(), now);
+
+    const res = validateBundleDir({ bundleDir, platform: "linux-x64", minMtimeMs: now - 1000 });
+    assert.deepEqual(
+      res.artifacts.map((a) => a.fileName),
+      ["WhatGrew_0.1.0_amd64.deb", "WhatGrew_0.1.0_amd64.AppImage"],
+    );
+
+    const run = runVerifyCli(
+      [
+        "--platform",
+        "linux-x64",
+        "--bundle-dir",
+        bundleDir,
+        "--out-dir",
+        outDir,
+        "--min-mtime-ms",
+        String(now - 1000),
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "--copy-artifacts",
+      ],
+      { cwd: outDir },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const outFiles = fs.readdirSync(outDir).sort();
+    assert.deepEqual(outFiles, [
+      "SHA256SUMS",
+      "WhatGrew_0.1.0_amd64.AppImage",
+      "WhatGrew_0.1.0_amd64.deb",
+      "provenance.json",
+    ]);
+    const sums = fs.readFileSync(path.join(outDir, "SHA256SUMS"), "utf8");
+    assert.equal(sums.includes("linuxdeploy"), false);
+    const prov = JSON.parse(fs.readFileSync(path.join(outDir, "provenance.json"), "utf8"));
+    assert.deepEqual(
+      prov.artifacts.map((a) => a.fileName),
+      ["WhatGrew_0.1.0_amd64.deb", "WhatGrew_0.1.0_amd64.AppImage"],
+    );
+  } finally {
+    fs.rmSync(bothHelpersDir, { recursive: true, force: true });
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+
+  // 2. Variable 7-12 char lowercase hex hash + supported nested bundler directories
+  for (const relHelper of [
+    "linuxdeploy-abcdef1-x86_64.AppImage",
+    "linuxdeploy-0123456789ab-x86_64.AppImage",
+    "WhatGrew.AppDir/linuxdeploy-07333c6-x86_64.AppImage",
+    "linuxdeploy/linuxdeploy-plugin-appimage.AppImage",
+    "cache/linuxdeploy-07333c6-x86_64.AppImage",
+  ]) {
+    const dir = makeTempDir("linux-nested-helper");
+    try {
+      writeLinuxBundle(dir, { mtimeMs: now });
+      writeFileWithMtime(path.join(dir, "appimage", relHelper), buildMinimalAppImage(), now);
+      const res = validateBundleDir({ bundleDir: dir, platform: "linux-x64", minMtimeMs: now - 1000 });
+      assert.deepEqual(
+        res.artifacts.map((a) => a.fileName),
+        ["WhatGrew_0.1.0_amd64.deb", "WhatGrew_0.1.0_amd64.AppImage"],
+        `expected helper allowed: ${relHelper}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 3. Only helpers and no application AppImage must fail
+  const helpersOnly = makeTempDir("linux-helpers-only");
+  try {
+    writeLinuxBundle(helpersOnly, { mtimeMs: now, includeApp: false });
+    writeFileWithMtime(path.join(helpersOnly, "appimage/linuxdeploy-07333c6-x86_64.AppImage"), buildMinimalAppImage(), now);
+    writeFileWithMtime(path.join(helpersOnly, "appimage/linuxdeploy-plugin-appimage.AppImage"), buildMinimalAppImage(), now);
+    assert.throws(
+      () => validateBundleDir({ bundleDir: helpersOnly, platform: "linux-x64", minMtimeMs: now - 1000 }),
+      /Missing artifact for format: appimage/,
+    );
+  } finally {
+    fs.rmSync(helpersOnly, { recursive: true, force: true });
+  }
+
+  // 4. Helper-like near misses, arbitrary linuxdeploy prefixes, and unsupported nested paths must fail
+  const nearMisses = [
+    "linuxdeploy-x86_64.AppImage",
+    "linuxdeploy-07333c-x86_64.AppImage",
+    "linuxdeploy-07333c607333c-x86_64.AppImage",
+    "linuxdeploy-07333C6-x86_64.AppImage",
+    "linuxdeploy-07333g6-x86_64.AppImage",
+    "linuxdeploy-07333c6-aarch64.AppImage",
+    "linuxdeploy-07333c6-x86_64-extra.AppImage",
+    "linuxdeploy-07333c6-x86_64.appimage",
+    "linuxdeploy-plugin-gtk.AppImage",
+    "linuxdeploy-plugin-appimage-extra.AppImage",
+    "linuxdeploy-plugin-appimage.appimage",
+    "linuxdeploy-WhatGrew_0.1.0_amd64.AppImage",
+    "my-linuxdeploy-07333c6-x86_64.AppImage",
+    "OtherApp_0.1.0_amd64.AppImage",
+    "unexpected/linuxdeploy-07333c6-x86_64.AppImage",
+    "WhatGrew.AppDir/nested/linuxdeploy-plugin-appimage.AppImage",
+  ];
+  for (const relBad of nearMisses) {
+    const dir = makeTempDir("linux-near-miss");
+    try {
+      writeLinuxBundle(dir, { mtimeMs: now });
+      writeFileWithMtime(path.join(dir, "appimage", relBad), buildMinimalAppImage(), now);
+      assert.throws(
+        () => validateBundleDir({ bundleDir: dir, platform: "linux-x64", minMtimeMs: now - 1000 }),
+        /Unexpected artifact for appimage/,
+        `expected rejection for ${relBad}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 5. Disguised helper name inside deb/ must fail; duplicate, wrong version, wrong arch, truncated, stale must fail
+  const badBundles = [
+    ["helper-in-deb", (d) => {
+      writeLinuxBundle(d, { mtimeMs: now });
+      writeFileWithMtime(path.join(d, "deb/linuxdeploy-07333c6-x86_64.deb"), buildMinimalDeb(), now);
+    }, /Unexpected artifact for deb/],
+    ["duplicate-appimage", (d) => {
+      writeLinuxBundle(d, { mtimeMs: now });
+      writeFileWithMtime(path.join(d, "appimage/copy/WhatGrew_0.1.0_amd64.AppImage"), buildMinimalAppImage(), now);
+    }, /Duplicate artifacts/],
+    ["wrong-version-appimage", (d) => {
+      writeLinuxBundle(d, { mtimeMs: now, appName: "WhatGrew_0.2.0_amd64.AppImage" });
+    }, /Unexpected artifact for appimage/],
+    ["wrong-arch-appimage", (d) => {
+      writeLinuxBundle(d, { mtimeMs: now, appBuf: buildMinimalAppImage({ machine: 0xb7 }) });
+    }, /unexpected ELF architecture/i],
+    ["truncated-appimage", (d) => {
+      writeLinuxBundle(d, { mtimeMs: now, appBuf: buildMinimalAppImage().subarray(0, 32) });
+    }, /Invalid AppImage/],
+    ["stale-appimage", (d) => {
+      writeLinuxBundle(d, { mtimeMs: now - 60_000 });
+    }, /Artifact is stale/],
+  ];
+  for (const [tag, setup, pattern] of badBundles) {
+    const dir = makeTempDir(`linux-${tag}`);
+    try {
+      setup(dir);
+      assert.throws(
+        () => validateBundleDir({ bundleDir: dir, platform: "linux-x64", minMtimeMs: now - 1000 }),
+        pattern,
+        `expected failure for ${tag}`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("enforces accurate Git provenance across clean CI, clean local, dirty, mismatched SHA, and output paths", () => {
+  const { dir: repoDir, head } = initTempGitRepo("prov-repo");
+  const bundleDir = makeTempDir("prov-bundle");
+  const extOutRoot = makeTempDir("prov out spaces");
+  const noGitDir = makeTempDir("prov-nogit");
+  const now = Date.now();
+  const wrongSha = "0".repeat(40) === head ? "1".repeat(40) : "0".repeat(40);
+
+  try {
+    writeFileWithMtime(path.join(bundleDir, "nsis/WhatGrew_0.1.0_x64-setup.exe"), buildMinimalNsisInstaller(), now);
+    const appBin = path.join(bundleDir, "whatgrew-desktop.exe");
+    writeFileWithMtime(appBin, buildMinimalPe({ machine: 0x8664, pePlus: true }), now);
+    const baseArgs = [
+      "--platform",
+      "windows-x64",
+      "--bundle-dir",
+      bundleDir,
+      "--app-binary",
+      appBin,
+      "--require-app-binary",
+      "--min-mtime-ms",
+      String(now - 1000),
+      "--copy-artifacts",
+    ];
+
+    // Helper invariants: clean CI rejected if dirty or invalid SHA
+    assert.throws(
+      () =>
+        buildProvenance({
+          platform: "windows-x64",
+          target: "x86_64-pc-windows-msvc",
+          gitRev: head,
+          dirty: true,
+          ciVerified: true,
+          toolVersions: {},
+          artifacts: [],
+        }),
+      /Cannot record clean-ci-test-only/,
+    );
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: { gitRev: head, gitRevValid: true, dirty: false, dirtyPaths: [], gitError: null },
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: "not-a-sha" }),
+          requireCleanCi: true,
+        }),
+      /GITHUB_SHA/,
+    );
+
+    // 1. Clean CI checkout with output outside repo (path containing spaces)
+    const ciOut = path.join(extOutRoot, "ci clean");
+    const ciRun = runVerifyCli(
+      [...baseArgs, "--out-dir", ciOut, "--require-clean-ci", "--expected-git-sha", head],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.equal(ciRun.status, 0, ciRun.stderr);
+    const ciProv = JSON.parse(fs.readFileSync(path.join(ciOut, "provenance.json"), "utf8"));
+    assert.equal(ciProv.gitRevision, head);
+    assert.equal(ciProv.dirty, false);
+    assert.equal(ciProv.buildKind, "clean-ci-test-only");
+    assert.equal(ciProv.signingStatus, "unsigned-unnotarized-test-only");
+    assert.equal(readGitMetadata({ cwd: repoDir }).dirty, false);
+
+    // 2. Clean local checkout (outside repo) must NOT claim clean-ci-test-only
+    const localOut = path.join(extOutRoot, "local clean");
+    const localRun = runVerifyCli([...baseArgs, "--out-dir", localOut], { cwd: repoDir });
+    assert.equal(localRun.status, 0, localRun.stderr);
+    const localProv = JSON.parse(fs.readFileSync(path.join(localOut, "provenance.json"), "utf8"));
+    assert.equal(localProv.gitRevision, head);
+    assert.equal(localProv.dirty, false);
+    assert.equal(localProv.buildKind, "clean-local-test-only");
+
+    // 3. Generated output during local validation inside repo does not falsely self-dirty provenance
+    const insideOut = path.join(repoDir, "dist-packages");
+    const insideRun = runVerifyCli([...baseArgs, "--out-dir", insideOut], { cwd: repoDir });
+    assert.equal(insideRun.status, 0, insideRun.stderr);
+    const insideProv = JSON.parse(fs.readFileSync(path.join(insideOut, "provenance.json"), "utf8"));
+    assert.equal(insideProv.dirty, false);
+    assert.equal(insideProv.buildKind, "clean-local-test-only");
+
+    // 4. Preexisting output directory inside repo is detected as dirty (local reports dirty; CI fails before provenance)
+    const preOutLocal = path.join(extOutRoot, "pre-local");
+    const preLocalRun = runVerifyCli([...baseArgs, "--out-dir", preOutLocal], { cwd: repoDir });
+    assert.equal(preLocalRun.status, 0, preLocalRun.stderr);
+    const preLocalProv = JSON.parse(fs.readFileSync(path.join(preOutLocal, "provenance.json"), "utf8"));
+    assert.equal(preLocalProv.dirty, true);
+    assert.equal(preLocalProv.buildKind, "dirty-local-test-only");
+
+    const preOutCi = path.join(extOutRoot, "pre-ci");
+    const preCiRun = runVerifyCli(
+      [...baseArgs, "--out-dir", preOutCi, "--require-clean-ci", "--expected-git-sha", head],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.notEqual(preCiRun.status, 0);
+    assert.equal(fs.existsSync(path.join(preOutCi, "provenance.json")), false);
+    fs.rmSync(insideOut, { recursive: true, force: true });
+
+    // 5. Dirty tracked source file
+    fs.writeFileSync(path.join(repoDir, "README.md"), "# modified\n");
+    const trackedLocal = path.join(extOutRoot, "tracked-local");
+    const trackedLocalRun = runVerifyCli([...baseArgs, "--out-dir", trackedLocal], { cwd: repoDir });
+    assert.equal(trackedLocalRun.status, 0, trackedLocalRun.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(trackedLocal, "provenance.json"), "utf8")).buildKind, "dirty-local-test-only");
+
+    const trackedCi = path.join(extOutRoot, "tracked-ci");
+    const trackedCiRun = runVerifyCli(
+      [...baseArgs, "--out-dir", trackedCi, "--require-clean-ci", "--expected-git-sha", head],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.notEqual(trackedCiRun.status, 0);
+    assert.match(trackedCiRun.stderr, /dirty/i);
+    assert.equal(fs.existsSync(path.join(trackedCi, "provenance.json")), false);
+    execFileSync("git", ["checkout", "--", "README.md"], { cwd: repoDir });
+
+    // 6. Unrelated untracked source file
+    fs.writeFileSync(path.join(repoDir, "stray.txt"), "untracked\n");
+    const untrackedLocal = path.join(extOutRoot, "untracked-local");
+    const untrackedLocalRun = runVerifyCli([...baseArgs, "--out-dir", untrackedLocal], { cwd: repoDir });
+    assert.equal(untrackedLocalRun.status, 0, untrackedLocalRun.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(untrackedLocal, "provenance.json"), "utf8")).dirty, true);
+
+    const untrackedCi = path.join(extOutRoot, "untracked-ci");
+    const untrackedCiRun = runVerifyCli(
+      [...baseArgs, "--out-dir", untrackedCi, "--require-clean-ci", "--expected-git-sha", head],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.notEqual(untrackedCiRun.status, 0);
+    assert.equal(fs.existsSync(path.join(untrackedCi, "provenance.json")), false);
+    fs.rmSync(path.join(repoDir, "stray.txt"));
+
+    // 7. Missing Git metadata
+    const noGitLocal = path.join(extOutRoot, "nogit-local");
+    const noGitLocalRun = runVerifyCli([...baseArgs, "--out-dir", noGitLocal], { cwd: noGitDir });
+    assert.equal(noGitLocalRun.status, 0, noGitLocalRun.stderr);
+    const noGitProv = JSON.parse(fs.readFileSync(path.join(noGitLocal, "provenance.json"), "utf8"));
+    assert.equal(noGitProv.gitRevision, "unknown");
+    assert.equal(noGitProv.dirty, true);
+    assert.equal(noGitProv.buildKind, "dirty-local-test-only");
+
+    const noGitCi = path.join(extOutRoot, "nogit-ci");
+    const noGitCiRun = runVerifyCli(
+      [...baseArgs, "--out-dir", noGitCi, "--require-clean-ci", "--expected-git-sha", head],
+      { cwd: noGitDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.notEqual(noGitCiRun.status, 0);
+    assert.equal(fs.existsSync(path.join(noGitCi, "provenance.json")), false);
+
+    // 8. Mismatched GITHUB_SHA and invalid --expected-git-sha
+    const mismatchOut = path.join(extOutRoot, "mismatch-ci");
+    const mismatchRun = runVerifyCli(
+      [...baseArgs, "--out-dir", mismatchOut, "--require-clean-ci", "--expected-git-sha", wrongSha],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: wrongSha }) },
+    );
+    assert.notEqual(mismatchRun.status, 0);
+    assert.match(mismatchRun.stderr, /does not match/i);
+    assert.equal(fs.existsSync(path.join(mismatchOut, "provenance.json")), false);
+
+    const invalidShaOut = path.join(extOutRoot, "invalid-sha");
+    const invalidShaRun = runVerifyCli(
+      [...baseArgs, "--out-dir", invalidShaOut, "--require-clean-ci", "--expected-git-sha", "not-a-sha"],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.notEqual(invalidShaRun.status, 0);
+    assert.equal(fs.existsSync(path.join(invalidShaOut, "provenance.json")), false);
+
+    // 9. Hosted CI with output written inside repo fails post-write integrity check before writing provenance
+    const ciInsideOut = path.join(repoDir, "ci-inside-output");
+    const ciInsideRun = runVerifyCli(
+      [...baseArgs, "--out-dir", ciInsideOut, "--require-clean-ci", "--expected-git-sha", head],
+      { cwd: repoDir, env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }) },
+    );
+    assert.notEqual(ciInsideRun.status, 0);
+    assert.match(ciInsideRun.stderr, /dirty/i);
+    assert.equal(fs.existsSync(path.join(ciInsideOut, "provenance.json")), false);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(bundleDir, { recursive: true, force: true });
+    fs.rmSync(extOutRoot, { recursive: true, force: true });
+    fs.rmSync(noGitDir, { recursive: true, force: true });
+  }
+});
+
+test("requires consistent GITHUB_ACTIONS and GITHUB_SHA for clean-ci-test-only provenance", () => {
+  const { dir: repoDir, head } = initTempGitRepo("m18-prov-repo");
+  const bundleDir = makeTempDir("m18-prov-bundle");
+  const outRoot = makeTempDir("m18-prov-out");
+  const noGitDir = makeTempDir("m18-prov-nogit");
+  const conflictSha = "1".repeat(40) === head ? "2".repeat(40) : "1".repeat(40);
+  const cleanMeta = { gitRev: head, gitRevValid: true, dirty: false, dirtyPaths: [], gitError: null };
+  const dirtyMeta = { gitRev: head, gitRevValid: true, dirty: true, dirtyPaths: ["README.md"], gitError: null };
+  const unknownMeta = { gitRev: "unknown", gitRevValid: false, dirty: true, dirtyPaths: [], gitError: "Unable to read Git HEAD revision" };
+  const now = Date.now();
+
+  try {
+    writeFileWithMtime(path.join(bundleDir, "dmg/WhatGrew_0.1.0_aarch64.dmg"), buildMinimalDmg(), now);
+    const dmgArgs = [
+      "--platform",
+      "macos-arm64",
+      "--target",
+      "aarch64-apple-darwin",
+      "--bundle-dir",
+      bundleDir,
+      "--min-mtime-ms",
+      String(now - 1000),
+      "--copy-artifacts",
+    ];
+
+    // --- Direct unit matrix (all 15 scenarios) ---
+    // 1. Clean local without CI env
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv() }),
+      { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" },
+    );
+    // 2. Dirty local
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: dirtyMeta, env: makeCleanEnv() }),
+      { hostedCi: false, ciVerified: false, buildKind: "dirty-local-test-only" },
+    );
+    // 3. Clean local with --require-clean-ci (Defect A)
+    assert.throws(
+      () => evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv(), requireCleanCi: true }),
+      /GITHUB_ACTIONS=true/,
+    );
+    // 4. Missing GITHUB_ACTIONS with matching CLI SHA (Defect A with CLI SHA)
+    assert.throws(
+      () => evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv(), requireCleanCi: true, expectedGitSha: head }),
+      /GITHUB_ACTIONS=true/,
+    );
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: cleanMeta, env: makeCleanEnv(), requireCleanCi: false, expectedGitSha: head }),
+      { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" },
+    );
+    // 5. GITHUB_ACTIONS=false
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "false", GITHUB_SHA: head }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /GITHUB_ACTIONS=true/,
+    );
+    assert.deepEqual(
+      evaluateSourceProvenance({
+        gitMeta: cleanMeta,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "false", GITHUB_SHA: head }),
+        requireCleanCi: false,
+      }),
+      { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" },
+    );
+    // 6. GITHUB_ACTIONS=true with missing GITHUB_SHA (even with matching CLI SHA)
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true" }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /GITHUB_SHA/,
+    );
+    // 7. GITHUB_ACTIONS=true with malformed GITHUB_SHA (even with matching CLI SHA)
+    for (const badEnvSha of ["not-a-sha", head.toUpperCase(), head.slice(0, 39), ` ${head} `]) {
+      assert.throws(
+        () =>
+          evaluateSourceProvenance({
+            gitMeta: cleanMeta,
+            env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: badEnvSha }),
+            requireCleanCi: true,
+            expectedGitSha: head,
+          }),
+        /GITHUB_SHA/,
+      );
+    }
+    // 8. Valid env SHA matching Git HEAD (no CLI SHA)
+    assert.deepEqual(
+      evaluateSourceProvenance({
+        gitMeta: cleanMeta,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+      }),
+      { hostedCi: true, ciVerified: true, buildKind: "clean-ci-test-only" },
+    );
+    // 9. Env SHA conflicting with Git HEAD (no CLI SHA)
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+        }),
+      /GITHUB_SHA/,
+    );
+    // 10. Env SHA conflicting with Git HEAD while CLI SHA matches HEAD (Defect B)
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /GITHUB_SHA/,
+    );
+    // 11. CLI SHA conflicting with Git HEAD while env SHA matches HEAD
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: cleanMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+          requireCleanCi: true,
+          expectedGitSha: conflictSha,
+        }),
+      /--expected-git-sha/,
+    );
+    // 12. Env SHA, CLI SHA, and Git HEAD all match
+    assert.deepEqual(
+      evaluateSourceProvenance({
+        gitMeta: cleanMeta,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        requireCleanCi: true,
+        expectedGitSha: head,
+      }),
+      { hostedCi: true, ciVerified: true, buildKind: "clean-ci-test-only" },
+    );
+    // 13. Dirty hosted source
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: dirtyMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+          requireCleanCi: true,
+          expectedGitSha: head,
+        }),
+      /dirty/i,
+    );
+    // 14. Missing Git metadata (local truthful; strict CI fails)
+    assert.deepEqual(
+      evaluateSourceProvenance({ gitMeta: unknownMeta, env: makeCleanEnv() }),
+      { hostedCi: false, ciVerified: false, buildKind: "dirty-local-test-only" },
+    );
+    assert.throws(
+      () =>
+        evaluateSourceProvenance({
+          gitMeta: unknownMeta,
+          env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+          requireCleanCi: true,
+        }),
+      /Unable to read Git HEAD revision/,
+    );
+
+    // --- Spawned CLI end-to-end matrix (including Defect A, Defect B, and no-provenance-on-failure) ---
+    const cliCases = [
+      {
+        name: "cli-clean-local-no-ci",
+        cwd: repoDir,
+        env: makeCleanEnv(),
+        extraArgs: [],
+        expectStatus: 0,
+        expectKind: "clean-local-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-local-cli-sha-only",
+        cwd: repoDir,
+        env: makeCleanEnv(),
+        extraArgs: ["--expected-git-sha", head],
+        expectStatus: 0,
+        expectKind: "clean-local-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-defect-a-strict-without-github-actions",
+        cwd: repoDir,
+        env: makeCleanEnv(),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_ACTIONS=true/,
+      },
+      {
+        name: "cli-github-actions-false-strict",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "false", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_ACTIONS=true/,
+      },
+      {
+        name: "cli-missing-github-sha-with-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true" }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-malformed-github-sha-with-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: "abc123" }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-env-sha-matches-no-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: [],
+        expectStatus: 0,
+        expectKind: "clean-ci-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-env-sha-conflict-no-cli-sha",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+        extraArgs: [],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-defect-b-env-sha-conflict-cli-sha-matches",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: conflictSha }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /GITHUB_SHA/,
+      },
+      {
+        name: "cli-cli-sha-conflict-env-sha-matches",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", conflictSha],
+        expectStatus: 1,
+        expectError: /--expected-git-sha/,
+      },
+      {
+        name: "cli-all-match-ci",
+        cwd: repoDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 0,
+        expectKind: "clean-ci-test-only",
+        expectDirty: false,
+      },
+      {
+        name: "cli-no-git-strict",
+        cwd: noGitDir,
+        env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        expectStatus: 1,
+        expectError: /Unable to read Git HEAD revision/,
+      },
+    ];
+
+    for (const tc of cliCases) {
+      const outDir = path.join(outRoot, tc.name);
+      const run = runVerifyCli([...dmgArgs, "--out-dir", outDir, ...tc.extraArgs], {
+        cwd: tc.cwd,
+        env: tc.env,
+      });
+      assert.equal(run.status, tc.expectStatus, `${tc.name}: stdout=${run.stdout} stderr=${run.stderr}`);
+      const provPath = path.join(outDir, "provenance.json");
+      if (tc.expectStatus === 0) {
+        const prov = JSON.parse(fs.readFileSync(provPath, "utf8"));
+        assert.equal(prov.buildKind, tc.expectKind, tc.name);
+        assert.equal(prov.dirty, tc.expectDirty, tc.name);
+        assert.equal(prov.signingStatus, "unsigned-unnotarized-test-only", tc.name);
+      } else {
+        assert.match(run.stderr, tc.expectError, tc.name);
+        assert.equal(fs.existsSync(provPath), false, `${tc.name} must not write provenance.json`);
+      }
+    }
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(bundleDir, { recursive: true, force: true });
+    fs.rmSync(outRoot, { recursive: true, force: true });
+    fs.rmSync(noGitDir, { recursive: true, force: true });
   }
 });

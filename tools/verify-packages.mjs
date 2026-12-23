@@ -28,6 +28,37 @@ const COMPRESSED_TAR_MAGICS = [
   { ext: ".tar", bytes: null },
 ];
 
+const GIT_SHA_RE = /^[0-9a-f]{40}$/;
+
+// Narrow allowlist for Tauri's downloaded Linux x64 AppImage bundler helpers.
+// Variable build hashes are tightly constrained to 7-12 lowercase hex chars.
+const LINUX_APPIMAGE_HELPER_PATTERNS = [
+  /^linuxdeploy-[0-9a-f]{7,12}-x86_64\.AppImage$/,
+  /^linuxdeploy-plugin-appimage\.AppImage$/,
+];
+
+const LINUX_APPIMAGE_HELPER_DIRS = new Set([
+  "",
+  "WhatGrew.AppDir",
+  "linuxdeploy",
+  "cache",
+]);
+
+function isKnownLinuxAppImageHelper({ platform, format, subdirPath, filePath }) {
+  if (platform !== "linux-x64" || format !== "appimage") return false;
+  const rel = path.relative(subdirPath, filePath).split(path.sep).join("/");
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  const slashIdx = rel.lastIndexOf("/");
+  const parentDir = slashIdx === -1 ? "" : rel.slice(0, slashIdx);
+  const fileName = slashIdx === -1 ? rel : rel.slice(slashIdx + 1);
+  if (!LINUX_APPIMAGE_HELPER_DIRS.has(parentDir)) return false;
+  return LINUX_APPIMAGE_HELPER_PATTERNS.some((re) => re.test(fileName));
+}
+
+export function isValidGitSha(sha) {
+  return typeof sha === "string" && GIT_SHA_RE.test(sha);
+}
+
 /**
  * Expected Tauri bundle outputs per platform and native runner architecture.
  * Filename expectations are checked separately from container content evidence.
@@ -501,9 +532,17 @@ export function validateBundleDir({
       throw new Error(`Missing bundle directory for format: ${spec.format}`);
     }
 
-    const candidates = listFilesRecursive(subdirPath).filter((p) =>
-      path.basename(p).toLowerCase().endsWith(spec.ext.toLowerCase()),
-    );
+    const candidates = listFilesRecursive(subdirPath)
+      .filter((p) => path.basename(p).toLowerCase().endsWith(spec.ext.toLowerCase()))
+      .filter(
+        (p) =>
+          !isKnownLinuxAppImageHelper({
+            platform,
+            format: spec.format,
+            subdirPath,
+            filePath: p,
+          }),
+      );
 
     if (candidates.length === 0) {
       throw new Error(`Missing artifact for format: ${spec.format}`);
@@ -654,6 +693,7 @@ export function verifySha256Sums({ sumsText, dir }) {
 
 /**
  * Builds privacy-safe provenance JSON with zero absolute paths, usernames, or hostnames.
+ * Only proven clean hosted CI builds may report `clean-ci-test-only`.
  */
 export function buildProvenance({
   platform,
@@ -662,9 +702,21 @@ export function buildProvenance({
   target,
   gitRev,
   dirty,
+  ciVerified = false,
   toolVersions,
   artifacts,
 }) {
+  const isDirty = Boolean(dirty);
+  const validSha = isValidGitSha(gitRev);
+  if (ciVerified && (isDirty || !validSha)) {
+    throw new Error("Cannot record clean-ci-test-only provenance for dirty or invalid Git state");
+  }
+  const buildKind = isDirty || !validSha
+    ? "dirty-local-test-only"
+    : ciVerified
+      ? "clean-ci-test-only"
+      : "clean-local-test-only";
+
   return {
     product: EXPECTED_PRODUCT,
     version,
@@ -672,8 +724,8 @@ export function buildProvenance({
     platform,
     target,
     gitRevision: gitRev,
-    dirty: Boolean(dirty),
-    buildKind: dirty ? "dirty-local-test-only" : "clean-ci-test-only",
+    dirty: isDirty,
+    buildKind,
     signingStatus: "unsigned-unnotarized-test-only",
     toolVersions,
     artifacts: artifacts.map(({ format, fileName, sizeBytes, sha256, contentEvidence }) => ({
@@ -696,27 +748,165 @@ function readToolVersion(cmd, args) {
   }
 }
 
-function readGitMetadata() {
-  let gitRev = "unknown";
-  let dirty = true;
+function parsePorcelainZ(statusText) {
+  const tokens = statusText.split("\0");
+  const entries = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!token || token.length < 4) continue;
+    const statusCode = token.slice(0, 2);
+    const filePath = token.slice(3);
+    entries.push({ statusCode, filePath });
+    if (statusCode.includes("R") || statusCode.includes("C")) {
+      i += 1;
+    }
+  }
+  return entries;
+}
+
+function canonicalizePath(p) {
+  const resolved = path.resolve(p);
   try {
-    gitRev = execFileSync("git", ["rev-parse", "HEAD"], {
+    const real = fs.realpathSync.native(resolved);
+    return process.platform === "win32" ? real.toLowerCase() : real;
+  } catch {
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+}
+
+function isPathInsideDir(parentDir, candidatePath) {
+  const rel = path.relative(canonicalizePath(parentDir), canonicalizePath(candidatePath));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * Reads Git repository root, HEAD commit SHA, and full porcelain cleanliness
+ * (including all untracked files) without mutating the repository.
+ */
+export function readGitMetadata({ cwd = process.cwd() } = {}) {
+  let repoRoot = null;
+  let gitRev = "unknown";
+  let gitRevValid = false;
+  let dirty = true;
+  let dirtyPaths = [];
+  let gitError = null;
+
+  try {
+    repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch {
-    gitRev = "unknown";
+    repoRoot = null;
   }
+
   try {
-    const status = execFileSync("git", ["status", "--porcelain"], {
+    const rawRev = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    if (isValidGitSha(rawRev)) {
+      gitRev = rawRev;
+      gitRevValid = true;
+    } else {
+      gitError = "HEAD is not a valid 40-character lowercase hex commit SHA";
+    }
+  } catch {
+    gitRev = "unknown";
+    gitError = "Unable to read Git HEAD revision";
+  }
+
+  try {
+    const status = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all", "-z"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    dirty = status.trim().length > 0;
+    const entries = parsePorcelainZ(status);
+    dirtyPaths = entries.map((e) => e.filePath);
+    dirty = entries.length > 0;
   } catch {
     dirty = true;
+    if (!gitError) {
+      gitError = "Unable to read Git working-tree status";
+    }
   }
-  return { gitRev, dirty };
+
+  return { repoRoot, gitRev, gitRevValid, dirty, dirtyPaths, gitError };
+}
+
+/**
+ * Validates source integrity and environment variable consistency, returning the
+ * truthful buildKind. Checking `GITHUB_ACTIONS` and `GITHUB_SHA` enforces
+ * consistency between environment metadata and Git HEAD; it is not cryptographic
+ * proof of CI origin.
+ *
+ * `--require-clean-ci` is a requirement that must be satisfied, never evidence
+ * that execution is occurring inside GitHub Actions.
+ */
+export function evaluateSourceProvenance({
+  gitMeta,
+  env = process.env,
+  requireCleanCi = false,
+  expectedGitSha = null,
+}) {
+  const isGitHubActions = env.GITHUB_ACTIONS === "true";
+  const envSha =
+    typeof env.GITHUB_SHA === "string" && env.GITHUB_SHA.length > 0
+      ? env.GITHUB_SHA
+      : null;
+
+  if (expectedGitSha !== null && !isValidGitSha(expectedGitSha)) {
+    throw new Error("Expected Git SHA must be a valid 40-character lowercase hex commit SHA");
+  }
+
+  if (requireCleanCi && !isGitHubActions) {
+    throw new Error(
+      "Hosted CI provenance check failed: --require-clean-ci requires GITHUB_ACTIONS=true",
+    );
+  }
+
+  if (isGitHubActions) {
+    if (gitMeta.gitError || !gitMeta.gitRevValid || !isValidGitSha(gitMeta.gitRev)) {
+      throw new Error(
+        `Hosted CI provenance check failed: ${gitMeta.gitError || "invalid or unknown Git revision"}`,
+      );
+    }
+    if (!isValidGitSha(envSha)) {
+      throw new Error(
+        "Hosted CI provenance check failed: missing or invalid GITHUB_SHA",
+      );
+    }
+    if (gitMeta.gitRev !== envSha) {
+      throw new Error(
+        `Hosted CI provenance check failed: HEAD (${gitMeta.gitRev}) does not match GITHUB_SHA (${envSha})`,
+      );
+    }
+    if (expectedGitSha !== null && gitMeta.gitRev !== expectedGitSha) {
+      throw new Error(
+        `Hosted CI provenance check failed: HEAD (${gitMeta.gitRev}) does not match --expected-git-sha (${expectedGitSha})`,
+      );
+    }
+    if (gitMeta.dirty) {
+      const sample = gitMeta.dirtyPaths.slice(0, 5).join(", ");
+      const detail = sample ? ` (${sample}${gitMeta.dirtyPaths.length > 5 ? ", ..." : ""})` : "";
+      throw new Error(`Hosted CI provenance check failed: source working tree is dirty${detail}`);
+    }
+    return { hostedCi: true, ciVerified: true, buildKind: "clean-ci-test-only" };
+  }
+
+  if (expectedGitSha !== null && (!gitMeta.gitRevValid || gitMeta.gitRev !== expectedGitSha)) {
+    throw new Error(
+      `Source provenance check failed: HEAD (${gitMeta.gitRev}) does not match --expected-git-sha (${expectedGitSha})`,
+    );
+  }
+
+  if (!gitMeta.dirty && gitMeta.gitRevValid && isValidGitSha(gitMeta.gitRev)) {
+    return { hostedCi: false, ciVerified: false, buildKind: "clean-local-test-only" };
+  }
+  return { hostedCi: false, ciVerified: false, buildKind: "dirty-local-test-only" };
 }
 
 function parseArgs(argv) {
@@ -729,6 +919,10 @@ function parseArgs(argv) {
     }
     if (arg === "--require-app-binary") {
       opts.requireAppBinary = true;
+      continue;
+    }
+    if (arg === "--require-clean-ci") {
+      opts.requireCleanCi = true;
       continue;
     }
     if (!arg.startsWith("--") || i + 1 >= argv.length) {
@@ -770,6 +964,18 @@ function main() {
   if (!opts.platform || !opts["bundle-dir"] || !opts["out-dir"]) {
     throw new Error("Required: --platform <name> --bundle-dir <dir> --out-dir <dir>");
   }
+
+  // Capture source revision and cleanliness BEFORE creating or writing any output files.
+  const requireCleanCi = Boolean(opts.requireCleanCi);
+  const expectedGitSha = opts["expected-git-sha"] ?? null;
+  const initialGitMeta = readGitMetadata();
+  const initialEval = evaluateSourceProvenance({
+    gitMeta: initialGitMeta,
+    env: process.env,
+    requireCleanCi,
+    expectedGitSha,
+  });
+
   const version = opts.version || EXPECTED_VERSION;
   const minMtimeMs = opts["min-mtime-ms"] ? Number(opts["min-mtime-ms"]) : null;
   const validation = validateBundleDir({
@@ -795,14 +1001,40 @@ function main() {
   const sumsText = formatSha256Sums(validation.artifacts);
   fs.writeFileSync(path.join(outDir, "SHA256SUMS"), sumsText, "utf8");
 
-  const { gitRev, dirty } = readGitMetadata();
+  // Re-verify source integrity after writing outputs; hosted CI fails before writing provenance.json.
+  const postGitMeta = readGitMetadata();
+  if (initialGitMeta.gitRevValid && postGitMeta.gitRev !== initialGitMeta.gitRev) {
+    throw new Error(
+      `Source HEAD changed during packaging validation (${initialGitMeta.gitRev} -> ${postGitMeta.gitRev})`,
+    );
+  }
+  if (initialEval.hostedCi) {
+    evaluateSourceProvenance({
+      gitMeta: postGitMeta,
+      env: process.env,
+      requireCleanCi,
+      expectedGitSha,
+    });
+  } else if (postGitMeta.repoRoot && postGitMeta.dirtyPaths.length > 0) {
+    const canonicalRoot = canonicalizePath(postGitMeta.repoRoot);
+    const unexpectedPostDirty = postGitMeta.dirtyPaths.filter(
+      (relPath) => !isPathInsideDir(outDir, path.join(canonicalRoot, relPath)),
+    );
+    if (unexpectedPostDirty.length > 0 && !initialGitMeta.dirty) {
+      throw new Error(
+        `Source working tree changed during packaging validation (${unexpectedPostDirty.slice(0, 5).join(", ")})`,
+      );
+    }
+  }
+
   const provenance = buildProvenance({
     platform: opts.platform,
     version,
     identifier: EXPECTED_IDENTIFIER,
     target: opts.target || defaultTarget(opts.platform),
-    gitRev,
-    dirty,
+    gitRev: initialGitMeta.gitRev,
+    dirty: initialGitMeta.dirty,
+    ciVerified: initialEval.ciVerified,
     toolVersions: {
       node: process.version,
       rustc: readToolVersion("rustc", ["--version"]),

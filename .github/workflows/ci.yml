@@ -201,7 +201,7 @@ jobs:
         run: npm run tauri build -- --no-bundle --ci
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -378,11 +378,23 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      - name: Record build start timestamp
+      - name: Record build start timestamp and output directory
         shell: pwsh
         run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) {
+            Write-Error "Source HEAD ($head) does not match GITHUB_SHA ($env:GITHUB_SHA)"
+            exit 1
+          }
+          $dirty = git status --porcelain=v1 --untracked-files=all
+          if ($LASTEXITCODE -ne 0 -or $dirty) {
+            Write-Error "Source working tree is dirty before build: $($dirty -join '; ')"
+            exit 1
+          }
           $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+          $outDir = Join-Path $env:RUNNER_TEMP "whatgrew-dist-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT\windows-x64"
           "PKG_START_MS=$ms" >> $env:GITHUB_ENV
+          "PKG_OUT_DIR=$outDir" >> $env:GITHUB_ENV
 
       - name: Build unsigned Windows NSIS test installer
         working-directory: desktop
@@ -391,26 +403,39 @@ jobs:
       - name: Validate artifact, generate SHA256SUMS and provenance
         shell: pwsh
         run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) {
+            Write-Error "Source HEAD ($head) does not match GITHUB_SHA ($env:GITHUB_SHA)"
+            exit 1
+          }
+          $dirty = git status --porcelain=v1 --untracked-files=all
+          if ($LASTEXITCODE -ne 0 -or $dirty) {
+            Write-Error "Source working tree is dirty after build: $($dirty -join '; ')"
+            exit 1
+          }
           node tools/verify-packages.mjs `
             --platform windows-x64 `
             --bundle-dir desktop/src-tauri/target/release/bundle `
             --app-binary desktop/src-tauri/target/release/whatgrew-desktop.exe `
             --require-app-binary `
-            --out-dir dist-packages/windows-x64 `
-            --min-mtime-ms $env:PKG_START_MS `
+            --out-dir "$env:PKG_OUT_DIR" `
+            --min-mtime-ms "$env:PKG_START_MS" `
             --target x86_64-pc-windows-msvc `
+            --require-clean-ci `
+            --expected-git-sha "$env:GITHUB_SHA" `
             --copy-artifacts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sumsPath = Join-Path $env:PKG_OUT_DIR "SHA256SUMS"
           node tools/verify-packages.mjs `
-            --verify-sums dist-packages/windows-x64/SHA256SUMS `
-            --dir dist-packages/windows-x64
+            --verify-sums "$sumsPath" `
+            --dir "$env:PKG_OUT_DIR"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload unsigned Windows test artifact
         uses: actions/upload-artifact@v4
         with:
           name: whatgrew-0.1.0-windows-x64-unsigned-test-only
-          path: dist-packages/windows-x64/
+          path: ${{ env.PKG_OUT_DIR }}
           retention-days: 7
           if-no-files-found: error
 
@@ -450,8 +475,20 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      - name: Record build start timestamp
-        run: echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
+      - name: Record build start timestamp and output directory
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source HEAD ($HEAD_SHA) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
+          DIRTY=$(git status --porcelain=v1 --untracked-files=all)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::Source working tree is dirty before build: $DIRTY"
+            exit 1
+          fi
+          echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
+          echo "PKG_OUT_DIR=${RUNNER_TEMP}/whatgrew-dist-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/linux-x64" >> "$GITHUB_ENV"
 
       - name: Build unsigned Linux DEB and AppImage test packages
         working-directory: desktop
@@ -461,31 +498,43 @@ jobs:
 
       - name: Validate artifacts, generate SHA256SUMS and provenance
         run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source HEAD ($HEAD_SHA) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
+          DIRTY=$(git status --porcelain=v1 --untracked-files=all)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::Source working tree is dirty after build: $DIRTY"
+            exit 1
+          fi
           node tools/verify-packages.mjs \
             --platform linux-x64 \
             --bundle-dir desktop/src-tauri/target/release/bundle \
-            --out-dir dist-packages/linux-x64 \
+            --out-dir "$PKG_OUT_DIR" \
             --min-mtime-ms "$PKG_START_MS" \
             --target x86_64-unknown-linux-gnu \
+            --require-clean-ci \
+            --expected-git-sha "$GITHUB_SHA" \
             --copy-artifacts
-          dpkg-deb --field dist-packages/linux-x64/WhatGrew_0.1.0_amd64.deb Package Version Architecture
+          dpkg-deb --field "$PKG_OUT_DIR/WhatGrew_0.1.0_amd64.deb" Package Version Architecture
           node tools/verify-packages.mjs \
-            --verify-sums dist-packages/linux-x64/SHA256SUMS \
-            --dir dist-packages/linux-x64
-          (cd dist-packages/linux-x64 && sha256sum -c SHA256SUMS)
+            --verify-sums "$PKG_OUT_DIR/SHA256SUMS" \
+            --dir "$PKG_OUT_DIR"
+          (cd "$PKG_OUT_DIR" && sha256sum -c SHA256SUMS)
 
       - name: Upload unsigned Linux test artifact
         uses: actions/upload-artifact@v4
         with:
           name: whatgrew-0.1.0-linux-x64-unsigned-test-only
-          path: dist-packages/linux-x64/
+          path: ${{ env.PKG_OUT_DIR }}
           retention-days: 7
           if-no-files-found: error
 
   package-macos:
     if: github.event_name == 'workflow_dispatch' && inputs.package_test_builds == true
     needs: [windows, ubuntu, macos, website]
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -501,23 +550,36 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      - name: Record runner architecture and build start timestamp
+      - name: Record runner architecture, build start timestamp and output directory
         run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source HEAD ($HEAD_SHA) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
+          DIRTY=$(git status --porcelain=v1 --untracked-files=all)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::Source working tree is dirty before build: $DIRTY"
+            exit 1
+          fi
           case "${{ runner.arch }}" in
             ARM64)
-              echo "PKG_PLATFORM=macos-arm64" >> "$GITHUB_ENV"
-              echo "PKG_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
+              PKG_PLATFORM=macos-arm64
+              PKG_TARGET=aarch64-apple-darwin
               ;;
             X64)
-              echo "PKG_PLATFORM=macos-x64" >> "$GITHUB_ENV"
-              echo "PKG_TARGET=x86_64-apple-darwin" >> "$GITHUB_ENV"
+              PKG_PLATFORM=macos-x64
+              PKG_TARGET=x86_64-apple-darwin
               ;;
             *)
               echo "::error::Unsupported macOS runner architecture: ${{ runner.arch }}"
               exit 1
               ;;
           esac
+          echo "PKG_PLATFORM=$PKG_PLATFORM" >> "$GITHUB_ENV"
+          echo "PKG_TARGET=$PKG_TARGET" >> "$GITHUB_ENV"
           echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
+          echo "PKG_OUT_DIR=${RUNNER_TEMP}/whatgrew-dist-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${PKG_PLATFORM}" >> "$GITHUB_ENV"
 
       - name: Build unsigned, unnotarized macOS DMG test package
         working-directory: desktop
@@ -525,24 +587,40 @@ jobs:
 
       - name: Validate artifact, generate SHA256SUMS and provenance
         run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source HEAD ($HEAD_SHA) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
+          DIRTY=$(git status --porcelain=v1 --untracked-files=all)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::Source working tree is dirty after build: $DIRTY"
+            exit 1
+          fi
           node tools/verify-packages.mjs \
             --platform "$PKG_PLATFORM" \
             --bundle-dir desktop/src-tauri/target/release/bundle \
-            --out-dir "dist-packages/$PKG_PLATFORM" \
+            --out-dir "$PKG_OUT_DIR" \
             --min-mtime-ms "$PKG_START_MS" \
             --target "$PKG_TARGET" \
+            --require-clean-ci \
+            --expected-git-sha "$GITHUB_SHA" \
             --copy-artifacts
-          DMG_FILE=$(ls "dist-packages/$PKG_PLATFORM"/*.dmg)
-          hdiutil verify "$DMG_FILE"
+          DMG_FILES=("$PKG_OUT_DIR"/*.dmg)
+          if [ "${#DMG_FILES[@]}" -ne 1 ] || [ ! -f "${DMG_FILES[0]}" ]; then
+            echo "::error::Expected exactly 1 DMG in $PKG_OUT_DIR"
+            exit 1
+          fi
+          hdiutil verify "${DMG_FILES[0]}"
           node tools/verify-packages.mjs \
-            --verify-sums "dist-packages/$PKG_PLATFORM/SHA256SUMS" \
-            --dir "dist-packages/$PKG_PLATFORM"
-          (cd "dist-packages/$PKG_PLATFORM" && shasum -a 256 -c SHA256SUMS)
+            --verify-sums "$PKG_OUT_DIR/SHA256SUMS" \
+            --dir "$PKG_OUT_DIR"
+          (cd "$PKG_OUT_DIR" && shasum -a 256 -c SHA256SUMS)
 
       - name: Upload unsigned macOS test artifact
         uses: actions/upload-artifact@v4
         with:
           name: whatgrew-0.1.0-macos-${{ runner.arch }}-unsigned-test-only
-          path: dist-packages/${{ env.PKG_PLATFORM }}/
+          path: ${{ env.PKG_OUT_DIR }}
           retention-days: 7
           if-no-files-found: error
