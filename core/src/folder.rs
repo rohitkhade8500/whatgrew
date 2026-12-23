@@ -41,6 +41,18 @@ impl FileIdentity {
             file_id_128,
         }
     }
+
+    /// Returns fixed-width little-endian bytes solely for keyed/salted cryptographic hashing.
+    /// Never serialize or persist these raw identity bytes directly.
+    pub const fn to_hash_bytes(self) -> [u8; 24] {
+        let ser = self.volume_serial.to_le_bytes();
+        let fid = self.file_id_128.to_le_bytes();
+        [
+            ser[0], ser[1], ser[2], ser[3], ser[4], ser[5], ser[6], ser[7], fid[0], fid[1], fid[2],
+            fid[3], fid[4], fid[5], fid[6], fid[7], fid[8], fid[9], fid[10], fid[11], fid[12],
+            fid[13], fid[14], fid[15],
+        ]
+    }
 }
 
 impl fmt::Debug for FileIdentity {

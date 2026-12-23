@@ -10,7 +10,9 @@ import {
   buildProvenance,
   evaluateSourceProvenance,
   formatSha256Sums,
+  getPlatformSpecs,
   inspectArtifactContent,
+  inspectMachOBinary,
   inspectPeBinary,
   readGitMetadata,
   validateBundleDir,
@@ -1189,7 +1191,7 @@ test("requires consistent GITHUB_ACTIONS and GITHUB_SHA for clean-ci-test-only p
         name: "cli-all-match-ci",
         cwd: repoDir,
         env: makeCleanEnv({ GITHUB_ACTIONS: "true", GITHUB_SHA: head }),
-        extraArgs: ["--require-clean-ci", "--expected-git-sha", head],
+        extraArgs: ["--require-clean-ci", "--expected-git-sha", head, "--runner-arch", "ARM64"],
         expectStatus: 0,
         expectKind: "clean-ci-test-only",
         expectDirty: false,
@@ -1227,5 +1229,152 @@ test("requires consistent GITHUB_ACTIONS and GITHUB_SHA for clean-ci-test-only p
     fs.rmSync(bundleDir, { recursive: true, force: true });
     fs.rmSync(outRoot, { recursive: true, force: true });
     fs.rmSync(noGitDir, { recursive: true, force: true });
+  }
+});
+
+function buildMinimalMachO64(cputype) {
+  const buf = Buffer.alloc(64);
+  buf.writeUInt32LE(0xfeedfacf, 0); // MH_MAGIC_64
+  buf.writeUInt32LE(cputype, 4);
+  return buf;
+}
+
+test("validates macOS Apple Silicon and Intel DMG packages, Mach-O archs, targets, and collision resistance", () => {
+  const dir = makeTempDir("macos-dual-arch");
+  try {
+    const now = Date.now();
+    const armBundle = path.join(dir, "arm-bundle");
+    const intelBundle = path.join(dir, "intel-bundle");
+    const armBin = path.join(dir, "whatgrew-desktop-arm64");
+    const intelBin = path.join(dir, "whatgrew-desktop-x64");
+    writeFileWithMtime(path.join(armBundle, "dmg/WhatGrew_0.1.0_aarch64.dmg"), buildMinimalDmg(), now);
+    writeFileWithMtime(path.join(intelBundle, "dmg/WhatGrew_0.1.0_x64.dmg"), buildMinimalDmg(), now);
+    writeFileWithMtime(armBin, buildMinimalMachO64(0x0100000c), now);
+    writeFileWithMtime(intelBin, buildMinimalMachO64(0x01000007), now);
+
+    // 1. Valid Apple Silicon package
+    const armRes = validateBundleDir({
+      bundleDir: armBundle,
+      platform: "macos-arm64",
+      minMtimeMs: now - 1000,
+      appBinaryPath: armBin,
+      requireAppBinary: true,
+      target: "aarch64-apple-darwin",
+      runnerArch: "ARM64",
+      requireRunnerArch: true,
+    });
+    assert.equal(armRes.artifacts[0].contentEvidence.separateAppBinaryArch, "arm64");
+
+    // 2. Valid Intel macOS package
+    const intelRes = validateBundleDir({
+      bundleDir: intelBundle,
+      platform: "macos-x64",
+      minMtimeMs: now - 1000,
+      appBinaryPath: intelBin,
+      requireAppBinary: true,
+      target: "x86_64-apple-darwin",
+      runnerArch: "X64",
+      requireRunnerArch: true,
+    });
+    assert.equal(intelRes.artifacts[0].contentEvidence.separateAppBinaryArch, "x86_64");
+
+    // 3. Wrong Mach-O architecture (ARM64 binary for Intel platform)
+    assert.throws(
+      () =>
+        validateBundleDir({
+          bundleDir: intelBundle,
+          platform: "macos-x64",
+          appBinaryPath: armBin,
+          requireAppBinary: true,
+          target: "x86_64-apple-darwin",
+          runnerArch: "X64",
+        }),
+      /Expected x86_64 Mach-O binary/i,
+    );
+
+    // 4. Wrong target triplet
+    assert.throws(
+      () =>
+        validateBundleDir({
+          bundleDir: intelBundle,
+          platform: "macos-x64",
+          target: "aarch64-apple-darwin",
+        }),
+      /Target mismatch/i,
+    );
+
+    // 5. Architecture filename mismatch (aarch64 DMG in macos-x64)
+    assert.throws(
+      () =>
+        validateBundleDir({
+          bundleDir: armBundle,
+          platform: "macos-x64",
+          target: "x86_64-apple-darwin",
+        }),
+      /Unexpected artifact/i,
+    );
+
+    // 6. Distinct filenames across Apple Silicon and Intel specs (no collision)
+    const armSpec = getPlatformSpecs("macos-arm64")[0].match;
+    const intelSpec = getPlatformSpecs("macos-x64")[0].match;
+    assert.ok(armSpec.test("WhatGrew_0.1.0_aarch64.dmg"));
+    assert.ok(!intelSpec.test("WhatGrew_0.1.0_aarch64.dmg"));
+    assert.ok(intelSpec.test("WhatGrew_0.1.0_x64.dmg"));
+    assert.ok(!armSpec.test("WhatGrew_0.1.0_x64.dmg"));
+
+    // 7. Missing installer
+    const emptyMac = path.join(dir, "empty-mac");
+    fs.mkdirSync(path.join(emptyMac, "dmg"), { recursive: true });
+    assert.throws(
+      () => validateBundleDir({ bundleDir: emptyMac, platform: "macos-x64" }),
+      /Missing artifact/i,
+    );
+
+    // 8. Stale package
+    assert.throws(
+      () =>
+        validateBundleDir({
+          bundleDir: intelBundle,
+          platform: "macos-x64",
+          minMtimeMs: now + 60_000,
+        }),
+      /stale/i,
+    );
+
+    // 9. Missing native runner architecture evidence
+    assert.throws(
+      () =>
+        validateBundleDir({
+          bundleDir: intelBundle,
+          platform: "macos-x64",
+          requireRunnerArch: true,
+        }),
+      /Missing native runner architecture evidence/i,
+    );
+
+    // 10. Invalid provenance (mismatched target rejected)
+    assert.throws(
+      () =>
+        buildProvenance({
+          platform: "macos-x64",
+          target: "aarch64-apple-darwin",
+          gitRev: "0".repeat(40),
+          dirty: false,
+          ciVerified: true,
+          toolVersions: {},
+          artifacts: intelRes.artifacts,
+        }),
+      /Target mismatch/i,
+    );
+
+    // Fat/universal Mach-O sanity check
+    const fat = Buffer.alloc(48);
+    fat.writeUInt32BE(0xcafebabe, 0);
+    fat.writeUInt32BE(2, 4);
+    fat.writeUInt32BE(0x01000007, 8);
+    fat.writeUInt32BE(0x0100000c, 28);
+    assert.deepEqual(inspectMachOBinary(fat).archs, ["x86_64", "arm64"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

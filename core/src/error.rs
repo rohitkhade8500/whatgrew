@@ -31,6 +31,11 @@ pub enum CoreError {
     FoldersOverlap,
     FolderUnreadable,
     TooManyFolders,
+    InvalidTimeWindow,
+    FutureTimeWindow,
+    ActivityBusy,
+    RevealUnavailable,
+    RevealTargetChanged,
 }
 
 impl CoreError {
@@ -61,6 +66,11 @@ impl CoreError {
             Self::FoldersOverlap => "Watched folders overlap",
             Self::FolderUnreadable => "Folder could not be read",
             Self::TooManyFolders => "Too many folders",
+            Self::InvalidTimeWindow => "Time window start must be before end",
+            Self::FutureTimeWindow => "Time window cannot end in the future",
+            Self::ActivityBusy => "Another scan or recording is already running",
+            Self::RevealUnavailable => "Show in folder is not supported on this platform",
+            Self::RevealTargetChanged => "Item moved or changed; run the scan again",
         }
     }
 }

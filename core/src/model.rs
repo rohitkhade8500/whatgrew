@@ -320,6 +320,12 @@ impl VolumeId {
             canonical: value.to_ascii_lowercase(),
         })
     }
+
+    /// Returns canonical bytes strictly for salted cryptographic hashing.
+    /// Never serialize, log, or persist these raw volume bytes directly.
+    pub fn to_hash_bytes(&self) -> &[u8] {
+        self.canonical.as_bytes()
+    }
 }
 
 impl fmt::Debug for VolumeId {

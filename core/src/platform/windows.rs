@@ -9,13 +9,20 @@ mod ffi {
     use std::sync::Arc;
     use std::time::Instant;
 
+    use crate::activity::{
+        classify_storage_category, filetime_to_unix_ms, folder_display_label,
+        normalize_relative_path, ActivityAggregator, ActivityBudget, ActivityEntryKind,
+        ActivityObservation, ActivityProgress, ActivityResult, ActivityRootInfo,
+        ActivityStopReason, ActivityWindow, KnownAppAnchors, ProgressThrottle, RevealCandidate,
+        CATEGORY_OTHER,
+    };
     use crate::error::CoreError;
     use crate::folder::{
         classify_entry, is_cloud_reparse_tag, validate_watched_folders, AllocatedBatchScanner,
         AttrSource, DirEntryMeta, DirReadError, EntryInfo, EntryKind, FileIdentity, FileProbeError,
         FolderFs, LocalFileProbe, RootProbeError, ScanBudget, ScanStatusObserver,
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-        FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_ATTRIBUTE_REPARSE_POINT, IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
     };
     use crate::model::{DriveLetter, RecordingTarget, SessionDocument, SessionResult, VolumeId};
     use crate::platform::volume_logic::{CheckedVolumeProvider, VolumeSyscalls};
@@ -41,9 +48,13 @@ mod ffi {
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const ERROR_FILE_NOT_FOUND: u32 = 2;
     const ERROR_NO_MORE_FILES: u32 = 18;
+    const FILE_BASIC_INFO_CLASS: i32 = 0;
     const FILE_STANDARD_INFO_CLASS: i32 = 1;
     const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
     const FILE_ID_INFO_CLASS: i32 = 18;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const S_OK: i32 = 0;
+    const S_FALSE: i32 = 1;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -64,6 +75,16 @@ mod ffi {
         dw_reserved1: u32,
         c_file_name: [u16; 260],
         c_alternate_file_name: [u16; 14],
+    }
+
+    #[repr(C)]
+    struct FileBasicInfo {
+        creation_time: i64,
+        last_access_time: i64,
+        last_write_time: i64,
+        change_time: i64,
+        file_attributes: u32,
+        _pad: u32,
     }
 
     #[repr(C)]
@@ -89,6 +110,7 @@ mod ffi {
     }
 
     const _: () = assert!(mem::size_of::<Win32FindDataW>() == 592);
+    const _: () = assert!(mem::size_of::<FileBasicInfo>() == 40);
     const _: () = assert!(mem::size_of::<FileStandardInfo>() == 24);
     const _: () = assert!(mem::size_of::<FileAttributeTagInfo>() == 8);
     const _: () = assert!(mem::size_of::<FileIdInfo>() == 24);
@@ -145,6 +167,24 @@ mod ffi {
         fn GetLastError() -> u32;
     }
 
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ILCreateFromPathW(psz_path: *const u16) -> *mut c_void;
+        fn ILFree(pidl: *mut c_void);
+        fn SHOpenFolderAndSelectItems(
+            pidl_folder: *const c_void,
+            cidl: u32,
+            apidl: *const *const c_void,
+            dw_flags: u32,
+        ) -> i32;
+    }
+
     struct OwnedHandle(*mut c_void);
 
     impl OwnedHandle {
@@ -184,6 +224,32 @@ mod ffi {
                     self.0,
                     FILE_ATTRIBUTE_TAG_INFO_CLASS,
                     (&mut info as *mut FileAttributeTagInfo).cast(),
+                    size,
+                )
+            };
+            if ok == BOOL_FALSE {
+                None
+            } else {
+                Some(info)
+            }
+        }
+
+        fn basic_info(&self) -> Option<FileBasicInfo> {
+            let mut info = FileBasicInfo {
+                creation_time: 0,
+                last_access_time: 0,
+                last_write_time: 0,
+                change_time: 0,
+                file_attributes: 0,
+                _pad: 0,
+            };
+            let size = u32::try_from(mem::size_of::<FileBasicInfo>()).ok()?;
+            // SAFETY: `self.0` is an open handle and `info` is valid writable storage of `size`.
+            let ok = unsafe {
+                GetFileInformationByHandleEx(
+                    self.0,
+                    FILE_BASIC_INFO_CLASS,
+                    (&mut info as *mut FileBasicInfo).cast(),
                     size,
                 )
             };
@@ -890,6 +956,625 @@ mod ffi {
         )
     }
 
+    fn volume_is_fixed_for_path(path: &Path) -> Option<VolumeId> {
+        let mut path_w: Vec<u16> = path.as_os_str().encode_wide().collect();
+        path_w.push(0);
+        let buf_len = path_w.len().max(VOLUME_NAME_BUF_LEN).saturating_add(1);
+        let mut mount_buf = vec![0u16; buf_len];
+        let mount_len_u32 = u32::try_from(mount_buf.len()).ok()?;
+        // SAFETY: `path_w` is NUL-terminated UTF-16 and `mount_buf` is writable.
+        let ok =
+            unsafe { GetVolumePathNameW(path_w.as_ptr(), mount_buf.as_mut_ptr(), mount_len_u32) };
+        if ok == BOOL_FALSE {
+            return None;
+        }
+        // SAFETY: `mount_buf` is NUL-terminated by `GetVolumePathNameW`.
+        if unsafe { GetDriveTypeW(mount_buf.as_ptr()) } != DRIVE_FIXED {
+            return None;
+        }
+        let mut guid_buf = [0u16; VOLUME_NAME_BUF_LEN];
+        let guid_len = u32::try_from(guid_buf.len()).ok()?;
+        // SAFETY: `mount_buf` is NUL-terminated and `guid_buf` is writable.
+        let ok_guid = unsafe {
+            GetVolumeNameForVolumeMountPointW(mount_buf.as_ptr(), guid_buf.as_mut_ptr(), guid_len)
+        };
+        if ok_guid == BOOL_FALSE {
+            return None;
+        }
+        parse_volume_guid_buf(&guid_buf)
+    }
+
+    fn classify_redirect_tag(tag: Option<u32>, is_symlink: bool) -> ActivityEntryKind {
+        if is_symlink {
+            return ActivityEntryKind::Symlink;
+        }
+        match tag {
+            Some(IO_REPARSE_TAG_SYMLINK) => ActivityEntryKind::Symlink,
+            Some(IO_REPARSE_TAG_MOUNT_POINT) => ActivityEntryKind::Junction,
+            _ => ActivityEntryKind::Redirect,
+        }
+    }
+
+    fn probe_dir_handle_identity(
+        path: &Path,
+        expected_volume: &VolumeId,
+    ) -> Result<FileIdentity, ActivityEntryKind> {
+        let Some(handle) = OwnedHandle::open_metadata_no_follow(path) else {
+            return Err(ActivityEntryKind::Unreadable);
+        };
+        let Some(attr_tag) = handle.attribute_tag_info() else {
+            return Err(ActivityEntryKind::Unreadable);
+        };
+        let Some(std_info) = handle.standard_info() else {
+            return Err(ActivityEntryKind::Unreadable);
+        };
+        let is_dir = std_info.directory != 0;
+        let is_reparse = (attr_tag.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        let reparse_tag = if is_reparse {
+            Some(attr_tag.reparse_tag)
+        } else {
+            None
+        };
+        match classify_entry(&EntryInfo {
+            attrs: attr_tag.file_attributes,
+            attr_source: AttrSource::FileBasicInfo,
+            reparse_tag,
+            is_dir,
+            is_file: !is_dir,
+            is_symlink: false,
+        }) {
+            EntryKind::Directory => {}
+            EntryKind::UnsafeDirectory | EntryKind::CloudOnlyFile => {
+                return Err(ActivityEntryKind::Placeholder);
+            }
+            EntryKind::SkipRedirect => {
+                return Err(classify_redirect_tag(reparse_tag, false));
+            }
+            EntryKind::LocalFile | EntryKind::SkipOther => {
+                return Err(ActivityEntryKind::Special);
+            }
+        }
+        let Some(cur_vol) = volume_is_fixed_for_path(path) else {
+            return Err(ActivityEntryKind::Mount);
+        };
+        if cur_vol != *expected_volume {
+            return Err(ActivityEntryKind::Mount);
+        }
+        let Some(id_info) = handle.file_id_info() else {
+            return Err(ActivityEntryKind::Unreadable);
+        };
+        Ok(FileIdentity::new(
+            id_info.volume_serial_number,
+            u128::from_le_bytes(id_info.file_id),
+        ))
+    }
+
+    fn is_unc_or_relative(path: &Path) -> bool {
+        let raw = path.as_os_str().to_string_lossy();
+        !path.is_absolute() || raw.starts_with(r"\\") || raw.contains('\0')
+    }
+
+    /// Validates an explicit local Windows directory before recent-activity traversal.
+    pub fn probe_activity_root(path: &Path) -> Result<ActivityRootInfo, CoreError> {
+        if is_unc_or_relative(path) {
+            return Err(CoreError::InvalidVolumePath);
+        }
+        let Some(volume_id) = volume_is_fixed_for_path(path) else {
+            return Err(CoreError::NotFixedDrive);
+        };
+        let root_identity =
+            probe_dir_handle_identity(path, &volume_id).map_err(|kind| match kind {
+                ActivityEntryKind::Unreadable => CoreError::FolderUnreadable,
+                ActivityEntryKind::Mount => CoreError::NotFixedDrive,
+                _ => CoreError::FolderUnreadable,
+            })?;
+        Ok(ActivityRootInfo {
+            label: folder_display_label(path),
+            scope_description: "Local fixed folder",
+            path: path.to_path_buf(),
+            volume_id,
+            root_identity,
+        })
+    }
+
+    enum Win32ActivityFileProbe {
+        Skip(ActivityEntryKind),
+        Measured {
+            allocated_bytes: u64,
+            logical_bytes: Option<u64>,
+            birth_ms: Option<i64>,
+            modified_ms: Option<i64>,
+            links: u64,
+            file_id: Option<FileIdentity>,
+        },
+    }
+
+    fn probe_activity_file(path: &Path) -> Win32ActivityFileProbe {
+        let Some(handle) = OwnedHandle::open_metadata_no_follow(path) else {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Unreadable);
+        };
+        let Some(attr_tag) = handle.attribute_tag_info() else {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Unreadable);
+        };
+        let is_reparse = (attr_tag.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        let reparse_tag = if is_reparse {
+            Some(attr_tag.reparse_tag)
+        } else {
+            None
+        };
+        if is_reparse && !is_cloud_reparse_tag(attr_tag.reparse_tag) {
+            return Win32ActivityFileProbe::Skip(classify_redirect_tag(reparse_tag, false));
+        }
+        if (attr_tag.file_attributes
+            & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_OFFLINE))
+            != 0
+        {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Placeholder);
+        }
+        let Some(std_info) = handle.standard_info() else {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Unreadable);
+        };
+        if std_info.directory != 0 {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Special);
+        }
+        if std_info.allocation_size < 0 {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Unreadable);
+        }
+        let Ok(allocated_bytes) = u64::try_from(std_info.allocation_size) else {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Unreadable);
+        };
+        let logical_bytes = u64::try_from(std_info.end_of_file).ok();
+        let Some(basic) = handle.basic_info() else {
+            return Win32ActivityFileProbe::Skip(ActivityEntryKind::Unreadable);
+        };
+        let birth_ms = filetime_to_unix_ms(basic.creation_time);
+        let modified_ms = filetime_to_unix_ms(basic.last_write_time);
+        let file_id = handle.file_id_info().map(|id_info| {
+            FileIdentity::new(
+                id_info.volume_serial_number,
+                u128::from_le_bytes(id_info.file_id),
+            )
+        });
+        Win32ActivityFileProbe::Measured {
+            allocated_bytes,
+            logical_bytes,
+            birth_ms,
+            modified_ms,
+            links: u64::from(std_info.number_of_links),
+            file_id,
+        }
+    }
+
+    /// Runs a guarded, metadata-only recent-activity investigation on Windows reusing
+    /// `OwnedHandle`, `FindFirstFileW`, `FileBasicInfo`, `FileStandardInfo`, and `FileIdInfo`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn investigate_folder(
+        root: &ActivityRootInfo,
+        window: ActivityWindow,
+        limit: usize,
+        budget: ActivityBudget,
+        anchors: &KnownAppAnchors,
+        scan_id: u64,
+        cancel: &dyn Cancellation,
+        on_progress: &mut dyn FnMut(ActivityProgress),
+    ) -> Result<ActivityResult, CoreError> {
+        let mut agg = ActivityAggregator::new(window, limit, budget.max_identities);
+        let mut throttle = ProgressThrottle::new(std::time::Duration::from_millis(250));
+        let start = Instant::now();
+        let check_every = budget.cancel_check_interval.max(1);
+        let mut entries_seen: u64 = 0;
+
+        if cancel.is_cancelled() {
+            return Ok(agg.finalize(Some(ActivityStopReason::Cancel), scan_id));
+        }
+        let Ok(cur_root_id) = probe_dir_handle_identity(&root.path, &root.volume_id) else {
+            return Err(CoreError::VolumeChanged);
+        };
+        if cur_root_id != root.root_identity {
+            return Err(CoreError::VolumeChanged);
+        }
+
+        let mut stack: Vec<(PathBuf, PathBuf, Vec<FileIdentity>, usize)> =
+            vec![(root.path.clone(), PathBuf::new(), Vec::new(), 0)];
+        let mut fs_adapter = Win32FolderFs;
+        let mut stopped: Option<ActivityStopReason> = None;
+
+        'walk: while let Some((abs_dir, rel_dir, parent_chain, depth)) = stack.pop() {
+            if cancel.is_cancelled() {
+                stopped = Some(ActivityStopReason::Cancel);
+                break;
+            }
+            if start.elapsed() >= budget.max_duration {
+                stopped = Some(ActivityStopReason::Budget);
+                break;
+            }
+            let dir_chain = if depth == 0 {
+                parent_chain
+            } else {
+                match probe_dir_handle_identity(&abs_dir, &root.volume_id) {
+                    Ok(dir_id) => {
+                        let mut next = parent_chain;
+                        next.push(dir_id);
+                        next
+                    }
+                    Err(ActivityEntryKind::Unreadable) => {
+                        agg.record_skip(ActivityEntryKind::Unreadable);
+                        continue;
+                    }
+                    Err(kind) => {
+                        agg.record_skip(kind);
+                        continue;
+                    }
+                }
+            };
+
+            let Ok(iter) = fs_adapter.list_dir(&abs_dir) else {
+                agg.record_unreadable_dir();
+                continue;
+            };
+            for entry_res in iter {
+                entries_seen = entries_seen.saturating_add(1);
+                if entries_seen % check_every == 0 {
+                    if cancel.is_cancelled() {
+                        stopped = Some(ActivityStopReason::Cancel);
+                        break 'walk;
+                    }
+                    if start.elapsed() >= budget.max_duration {
+                        stopped = Some(ActivityStopReason::Budget);
+                        break 'walk;
+                    }
+                    throttle.maybe_emit(entries_seen, on_progress);
+                }
+                if entries_seen > budget.max_entries {
+                    stopped = Some(ActivityStopReason::Budget);
+                    break 'walk;
+                }
+                let entry = match entry_res {
+                    Ok(item) => item,
+                    Err(DirReadError::Failed) => {
+                        agg.record_unreadable_dir();
+                        continue;
+                    }
+                };
+                match classify_entry(&entry.info) {
+                    EntryKind::Directory => {
+                        if depth >= budget.max_depth {
+                            agg.record_depth_limit();
+                        } else if let Some(name) = entry.path.file_name() {
+                            let child_rel = rel_dir.join(name);
+                            stack.push((entry.path, child_rel, dir_chain.clone(), depth + 1));
+                        }
+                    }
+                    EntryKind::UnsafeDirectory | EntryKind::CloudOnlyFile => {
+                        agg.record_skip(ActivityEntryKind::Placeholder);
+                    }
+                    EntryKind::SkipRedirect => {
+                        agg.record_skip(classify_redirect_tag(
+                            entry.info.reparse_tag,
+                            entry.info.is_symlink,
+                        ));
+                    }
+                    EntryKind::SkipOther => {
+                        agg.record_skip(ActivityEntryKind::Special);
+                    }
+                    EntryKind::LocalFile => match probe_activity_file(&entry.path) {
+                        Win32ActivityFileProbe::Skip(kind) => {
+                            agg.record_skip(kind);
+                        }
+                        Win32ActivityFileProbe::Measured {
+                            allocated_bytes,
+                            logical_bytes,
+                            birth_ms,
+                            modified_ms,
+                            links,
+                            file_id,
+                        } => {
+                            let Some(name_os) = entry.path.file_name() else {
+                                agg.record_skip(ActivityEntryKind::Special);
+                                continue;
+                            };
+                            let display_name = name_os.to_string_lossy().into_owned();
+                            let rel_parent_str = normalize_relative_path(&rel_dir);
+                            let rel_path_str = if rel_parent_str.is_empty() {
+                                display_name.clone()
+                            } else {
+                                format!("{rel_parent_str}/{display_name}")
+                            };
+                            let category = classify_storage_category(&entry.path, anchors, true);
+                            let reveal = file_id.map(|fid| RevealCandidate {
+                                rel_parent: rel_dir.clone(),
+                                parent_chain: dir_chain.clone(),
+                                file_name: name_os.to_os_string(),
+                                file_identity: fid,
+                            });
+                            // Keep single-link files on the zero-map fast path; pass identity
+                            // into dedup only when links > 1.
+                            let dedup_id = if links > 1 { file_id } else { None };
+                            agg.record_observation(ActivityObservation {
+                                id: rel_path_str.clone(),
+                                display_name,
+                                rel_parent: rel_parent_str,
+                                sort_label: rel_path_str.to_ascii_lowercase(),
+                                stable_key: rel_path_str,
+                                kind: ActivityEntryKind::Regular,
+                                allocated_bytes,
+                                logical_bytes,
+                                birth_ms,
+                                modified_ms,
+                                links,
+                                identity: dedup_id,
+                                category: if category.id.is_empty() {
+                                    CATEGORY_OTHER
+                                } else {
+                                    category
+                                },
+                                reveal,
+                            });
+                        }
+                    },
+                }
+            }
+        }
+
+        if stopped.is_none() {
+            match probe_dir_handle_identity(&root.path, &root.volume_id) {
+                Ok(after_id) if after_id == root.root_identity => {}
+                _ => return Err(CoreError::VolumeChanged),
+            }
+        }
+        on_progress(ActivityProgress {
+            entries_examined: entries_seen,
+            elapsed_ms: throttle.elapsed_ms(),
+        });
+        Ok(agg.finalize(stopped, scan_id))
+    }
+
+    fn is_safe_single_basename(name: &std::ffi::OsStr) -> bool {
+        let s = name.to_string_lossy();
+        if s.is_empty() || s == "." || s == ".." {
+            return false;
+        }
+        !s.chars().any(|c| matches!(c, '/' | '\\' | ':' | '\0'))
+    }
+
+    /// Revalidates containment, root/parent identities, mounts, redirects, and placeholders
+    /// immediately before invoking the file manager.
+    fn revalidate_reveal_target(
+        root: &ActivityRootInfo,
+        candidate: &RevealCandidate,
+    ) -> Result<PathBuf, CoreError> {
+        if is_unc_or_relative(&root.path) || !is_safe_single_basename(&candidate.file_name) {
+            return Err(CoreError::RevealTargetChanged);
+        }
+        let cur_root_id = probe_dir_handle_identity(&root.path, &root.volume_id)
+            .map_err(|_| CoreError::RevealTargetChanged)?;
+        if cur_root_id != root.root_identity {
+            return Err(CoreError::RevealTargetChanged);
+        }
+
+        let mut cur = root.path.clone();
+        let mut idx = 0usize;
+        for comp in candidate.rel_parent.components() {
+            let std::path::Component::Normal(seg) = comp else {
+                return Err(CoreError::RevealTargetChanged);
+            };
+            if !is_safe_single_basename(seg) {
+                return Err(CoreError::RevealTargetChanged);
+            }
+            cur.push(seg);
+            let dir_id = probe_dir_handle_identity(&cur, &root.volume_id)
+                .map_err(|_| CoreError::RevealTargetChanged)?;
+            let Some(&expected_dir_id) = candidate.parent_chain.get(idx) else {
+                return Err(CoreError::RevealTargetChanged);
+            };
+            if dir_id != expected_dir_id {
+                return Err(CoreError::RevealTargetChanged);
+            }
+            idx += 1;
+        }
+        if idx != candidate.parent_chain.len() {
+            return Err(CoreError::RevealTargetChanged);
+        }
+
+        let target = cur.join(&candidate.file_name);
+        if !target.starts_with(&root.path) {
+            return Err(CoreError::RevealTargetChanged);
+        }
+        let Some(cur_vol) = volume_is_fixed_for_path(&target) else {
+            return Err(CoreError::RevealTargetChanged);
+        };
+        if cur_vol != root.volume_id {
+            return Err(CoreError::RevealTargetChanged);
+        }
+        match probe_activity_file(&target) {
+            Win32ActivityFileProbe::Measured {
+                file_id: Some(fid), ..
+            } if fid == candidate.file_identity => Ok(target),
+            _ => Err(CoreError::RevealTargetChanged),
+        }
+    }
+
+    /// Reveals a verified local file in Windows Explorer via `SHOpenFolderAndSelectItems`
+    /// with a literal UTF-16 path (never a shell string or file launch).
+    pub fn reveal_verified_path(
+        root: &ActivityRootInfo,
+        candidate: &RevealCandidate,
+    ) -> Result<(), CoreError> {
+        let verified = revalidate_reveal_target(root, candidate)?;
+        let mut wide: Vec<u16> = verified.as_os_str().encode_wide().collect();
+        wide.push(0);
+
+        // SAFETY: Apartment-threaded COM init is scoped to this blocking call, and
+        // `CoUninitialize` is called only if `CoInitializeEx` returned `S_OK` or `S_FALSE`.
+        let hr_init = unsafe { CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+        let need_uninit = hr_init == S_OK || hr_init == S_FALSE;
+        // SAFETY: `wide` is NUL-terminated UTF-16. `ILCreateFromPathW` returns an owned PIDL
+        // freed via `ILFree` below. No command line or shell execution occurs.
+        let pidl = unsafe { ILCreateFromPathW(wide.as_ptr()) };
+        let hr = if pidl.is_null() {
+            -1
+        } else {
+            let res = unsafe { SHOpenFolderAndSelectItems(pidl, 0, ptr::null(), 0) };
+            unsafe { ILFree(pidl) };
+            res
+        };
+        if need_uninit {
+            unsafe { CoUninitialize() };
+        }
+        if hr == S_OK {
+            Ok(())
+        } else {
+            Err(CoreError::RevealUnavailable)
+        }
+    }
+
+    fn volume_guid_w_for_fixed_path(path: &Path) -> Option<(VolumeId, [u16; VOLUME_NAME_BUF_LEN])> {
+        let mut path_w: Vec<u16> = path.as_os_str().encode_wide().collect();
+        path_w.push(0);
+        let buf_len = path_w.len().max(VOLUME_NAME_BUF_LEN).saturating_add(1);
+        let mut mount_buf = vec![0u16; buf_len];
+        let mount_len_u32 = u32::try_from(mount_buf.len()).ok()?;
+        // SAFETY: `path_w` is NUL-terminated UTF-16 and `mount_buf` is writable.
+        let ok =
+            unsafe { GetVolumePathNameW(path_w.as_ptr(), mount_buf.as_mut_ptr(), mount_len_u32) };
+        if ok == BOOL_FALSE {
+            return None;
+        }
+        // SAFETY: `mount_buf` is NUL-terminated by `GetVolumePathNameW`.
+        if unsafe { GetDriveTypeW(mount_buf.as_ptr()) } != DRIVE_FIXED {
+            return None;
+        }
+        let mut guid_buf = [0u16; VOLUME_NAME_BUF_LEN];
+        let guid_len = u32::try_from(guid_buf.len()).ok()?;
+        // SAFETY: `mount_buf` is NUL-terminated and `guid_buf` is writable.
+        let ok_guid = unsafe {
+            GetVolumeNameForVolumeMountPointW(mount_buf.as_ptr(), guid_buf.as_mut_ptr(), guid_len)
+        };
+        if ok_guid == BOOL_FALSE {
+            return None;
+        }
+        let id = parse_volume_guid_buf(&guid_buf)?;
+        Some((id, guid_buf))
+    }
+
+    /// Reads `(caller_available_bytes, total_bytes)` for the verified fixed volume containing `root`.
+    pub fn probe_volume_space(
+        root: &ActivityRootInfo,
+    ) -> Option<crate::snapshot::VolumeSpaceReading> {
+        let (current_vol, guid_w) = volume_guid_w_for_fixed_path(&root.path)?;
+        if current_vol != root.volume_id {
+            return None;
+        }
+        let mut free_available: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        // SAFETY: `guid_w` is NUL-terminated UTF-16 volume GUID path (`\\?\Volume{...}\`);
+        // `free_available` and `total_bytes` are valid writable `u64` pointers.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                guid_w.as_ptr(),
+                &mut free_available,
+                &mut total_bytes,
+                ptr::null_mut(),
+            )
+        };
+        if ok == BOOL_FALSE || free_available > total_bytes {
+            return None;
+        }
+        Some(crate::snapshot::VolumeSpaceReading {
+            available_bytes: free_available,
+            total_bytes,
+        })
+    }
+
+    struct SnapshotWin32Fs {
+        inner: Win32FolderFs,
+        expected_volume: VolumeId,
+        skipped_mounts: u64,
+    }
+
+    impl FolderFs for SnapshotWin32Fs {
+        fn probe_root(&mut self, root: &Path) -> Result<EntryKind, RootProbeError> {
+            match probe_dir_handle_identity(root, &self.expected_volume) {
+                Ok(_) => Ok(EntryKind::Directory),
+                Err(ActivityEntryKind::Mount) => {
+                    self.skipped_mounts = self.skipped_mounts.saturating_add(1);
+                    Ok(EntryKind::SkipRedirect)
+                }
+                Err(ActivityEntryKind::Placeholder) => Ok(EntryKind::UnsafeDirectory),
+                Err(ActivityEntryKind::Unreadable) => Err(RootProbeError::UnreadableDir),
+                Err(_) => Err(RootProbeError::InvalidOrSkipped),
+            }
+        }
+
+        fn probe_dir(&mut self, dir: &Path) -> Result<EntryKind, RootProbeError> {
+            self.probe_root(dir)
+        }
+
+        fn list_dir(
+            &mut self,
+            dir: &Path,
+        ) -> Result<Box<dyn Iterator<Item = Result<DirEntryMeta, DirReadError>>>, DirReadError>
+        {
+            self.inner.list_dir(dir)
+        }
+
+        fn probe_local_file(&mut self, path: &Path) -> Result<LocalFileProbe, FileProbeError> {
+            self.inner.probe_local_file(path)
+        }
+    }
+
+    /// Captures a complete all-files `allocated_unique_v1` snapshot of `root` on Windows.
+    pub fn measure_folder_snapshot(
+        root: &ActivityRootInfo,
+        budget: ScanBudget,
+        cancel: &dyn Cancellation,
+        on_progress: &mut dyn FnMut(crate::snapshot::SnapshotProgress),
+    ) -> Result<crate::snapshot::SnapshotMeasurement, CoreError> {
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        let before_id = probe_dir_handle_identity(&root.path, &root.volume_id)
+            .map_err(|_| CoreError::VolumeChanged)?;
+        if before_id != root.root_identity {
+            return Err(CoreError::VolumeChanged);
+        }
+        let mut fs = SnapshotWin32Fs {
+            inner: Win32FolderFs,
+            expected_volume: root.volume_id.clone(),
+            skipped_mounts: 0,
+        };
+        let clock_ms = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|d| i64::try_from(d.as_millis()).ok())
+                .unwrap_or(0)
+        };
+        let mut measurement = crate::snapshot::scan_snapshot_with_fs(
+            &mut fs,
+            &root.path,
+            budget,
+            crate::model::MAX_DEDUP_IDENTITIES,
+            cancel,
+            &clock_ms,
+            on_progress,
+        )?;
+        let skipped_mounts = fs.skipped_mounts;
+        measurement.skips_redirect = measurement.skips_redirect.saturating_sub(skipped_mounts);
+        measurement.skips_mount = skipped_mounts;
+
+        match probe_dir_handle_identity(&root.path, &root.volume_id) {
+            Ok(after_id) if after_id == root.root_identity => {
+                measurement.root_verified_after = true;
+            }
+            _ => {
+                return Err(CoreError::VolumeChanged);
+            }
+        }
+        measurement.volume_space = probe_volume_space(root);
+        Ok(measurement)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -926,13 +1611,222 @@ mod ffi {
             assert_eq!(handle_ctrl_event(&close_flag, 2), BOOL_FALSE);
             assert!(close_flag.load(Ordering::SeqCst));
         }
+
+        #[test]
+        fn windows_activity_scan_handles_sandbox_and_rejects_forged_or_replaced_reveals() {
+            use std::fs;
+            use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let base = std::env::temp_dir().join(format!(
+                "whatgrew_m23_win_{}_{}",
+                std::process::id(),
+                nanos
+            ));
+            let sub = base.join("sub");
+            fs::create_dir_all(&sub).unwrap();
+
+            let ordinary = sub.join("report-café-テスト.txt");
+            let original_bytes = b"do-not-read-me-payload".to_vec();
+            fs::write(&ordinary, &original_bytes).unwrap();
+            let dash_file = base.join("-leading-dash.zip");
+            fs::write(&dash_file, b"zip-bytes").unwrap();
+            let empty_file = base.join("empty.bin");
+            fs::write(&empty_file, b"").unwrap();
+            let linked_a = base.join("link-a.bin");
+            let linked_b = sub.join("link-b.bin");
+            fs::write(&linked_a, vec![0x42u8; 8192]).unwrap();
+            fs::hard_link(&linked_a, &linked_b).unwrap();
+            let long_name = format!("{}.log", "a".repeat(120));
+            fs::write(base.join(&long_name), b"long").unwrap();
+
+            let before_mtime = fs::metadata(&ordinary).unwrap().modified().unwrap();
+            let root = probe_activity_root(&base).unwrap();
+            let now_ms = i64::try_from(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap();
+            let window = ActivityWindow {
+                from_ms: now_ms - 60_000,
+                until_ms: now_ms + 60_000,
+            };
+            let mut progress_count = 0usize;
+            let res = investigate_folder(
+                &root,
+                window,
+                50,
+                ActivityBudget::default(),
+                &KnownAppAnchors::default(),
+                1,
+                &crate::record::CancelToken::new(),
+                &mut |_p| progress_count += 1,
+            )
+            .unwrap();
+            assert_eq!(res.status, crate::activity::ActivityStatus::Complete);
+            // ordinary + dash + empty + deduplicated linked pair + long = 5 unique files.
+            assert_eq!(res.created_count + res.modified_count, 5);
+            assert!(progress_count >= 1);
+
+            // Original fixture contents and modified timestamp remain untouched.
+            assert_eq!(fs::read(&ordinary).unwrap(), original_bytes);
+            assert_eq!(
+                fs::metadata(&ordinary).unwrap().modified().unwrap(),
+                before_mtime
+            );
+
+            // Valid reveal target passes read-only revalidation.
+            let (_, ordinary_cand) = res
+                .reveal_targets
+                .iter()
+                .find(|(_, c)| c.file_name == "report-café-テスト.txt")
+                .expect("ordinary reveal target present");
+            assert!(revalidate_reveal_target(&root, ordinary_cand).is_ok());
+
+            // Forged traversal parent is rejected.
+            let mut forged = ordinary_cand.clone();
+            forged.rel_parent = PathBuf::from(r"..\outside");
+            assert_eq!(
+                revalidate_reveal_target(&root, &forged),
+                Err(CoreError::RevealTargetChanged)
+            );
+
+            // Replaced file identity is rejected.
+            fs::remove_file(&ordinary).unwrap();
+            fs::write(&ordinary, b"replacement").unwrap();
+            assert_eq!(
+                revalidate_reveal_target(&root, ordinary_cand),
+                Err(CoreError::RevealTargetChanged)
+            );
+
+            // Replaced parent directory is rejected.
+            let (_, dash_cand) = res
+                .reveal_targets
+                .iter()
+                .find(|(_, c)| c.file_name == "-leading-dash.zip")
+                .expect("dash reveal target present");
+            assert!(revalidate_reveal_target(&root, dash_cand).is_ok());
+            let mut bad_chain = ordinary_cand.clone();
+            bad_chain.parent_chain = vec![FileIdentity::new(999, 999)];
+            assert_eq!(
+                revalidate_reveal_target(&root, &bad_chain),
+                Err(CoreError::RevealTargetChanged)
+            );
+
+            // Immediate cancellation returns Cancelled with zero rows.
+            let cancelled = crate::record::CancelToken::new();
+            cancelled.cancel();
+            let cres = investigate_folder(
+                &root,
+                window,
+                50,
+                ActivityBudget::default(),
+                &KnownAppAnchors::default(),
+                2,
+                &cancelled,
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(cres.status, crate::activity::ActivityStatus::Cancelled);
+            assert!(cres.all_rows.is_empty());
+
+            // Budget hit returns Partial.
+            let small_budget = ActivityBudget {
+                max_entries: 1,
+                max_duration: Duration::from_secs(10),
+                ..Default::default()
+            };
+            let bres = investigate_folder(
+                &root,
+                window,
+                50,
+                small_budget,
+                &KnownAppAnchors::default(),
+                3,
+                &crate::record::CancelToken::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(bres.status, crate::activity::ActivityStatus::Partial);
+
+            // Relative paths and UNC paths rejected before traversal.
+            assert!(probe_activity_root(Path::new("relative")).is_err());
+            assert!(probe_activity_root(Path::new(r"\\server\share")).is_err());
+
+            let _ = fs::remove_dir_all(&base);
+        }
+
+        #[test]
+        fn windows_measure_folder_snapshot_deduplicates_hard_links_and_reads_volume() {
+            use std::fs;
+            use std::time::{SystemTime, UNIX_EPOCH};
+
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let base = std::env::temp_dir().join(format!(
+                "whatgrew_m24_snap_{}_{}",
+                std::process::id(),
+                nanos
+            ));
+            let sub_a = base.join("a");
+            let sub_b = base.join("b");
+            fs::create_dir_all(&sub_a).unwrap();
+            fs::create_dir_all(&sub_b).unwrap();
+
+            let f1 = sub_a.join("shared.bin");
+            let f2 = sub_b.join("shared-link.bin");
+            fs::write(&f1, vec![0x5Au8; 16_384]).unwrap();
+            fs::hard_link(&f1, &f2).unwrap();
+
+            let root = probe_activity_root(&base).unwrap();
+            let s1 = measure_folder_snapshot(
+                &root,
+                ScanBudget::default(),
+                &crate::record::CancelToken::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(s1.complete);
+            assert!(s1.root_verified_after);
+            assert_eq!(s1.file_count, 1);
+            let bytes1 = s1.allocated_bytes.expect("complete bytes");
+            assert!(bytes1 > 0);
+            if let Some(vs) = s1.volume_space {
+                assert!(vs.total_bytes >= vs.available_bytes);
+            }
+
+            // Move hard link to another subfolder inside the same scope -> union delta 0.
+            let sub_c = base.join("c");
+            fs::create_dir_all(&sub_c).unwrap();
+            fs::rename(&f2, sub_c.join("moved-link.bin")).unwrap();
+            let s2 = measure_folder_snapshot(
+                &root,
+                ScanBudget::default(),
+                &crate::record::CancelToken::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(s2.complete);
+            assert_eq!(s2.allocated_bytes, Some(bytes1));
+            assert_eq!(s2.file_count, 1);
+
+            let _ = fs::remove_dir_all(&base);
+        }
     }
 }
 
 pub use self::ffi::{
-    drive_volume_id, list_fixed_drives, probe_volume_target, record_drive,
+    drive_volume_id, investigate_folder, list_fixed_drives, measure_folder_snapshot,
+    probe_activity_root, probe_volume_space, probe_volume_target, record_drive,
     record_drive_with_folders, record_drive_with_observer, record_drive_with_stop,
-    record_target_with_folders, record_target_with_folders_expecting, target_volume_id,
-    validate_folders_for_target, validate_folders_for_target_with_id, volume_id_for_path,
-    ConsoleCtrlGuard, Win32FolderFs,
+    record_target_with_folders, record_target_with_folders_expecting, reveal_verified_path,
+    target_volume_id, validate_folders_for_target, validate_folders_for_target_with_id,
+    volume_id_for_path, ConsoleCtrlGuard, Win32FolderFs,
 };

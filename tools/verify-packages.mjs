@@ -481,6 +481,48 @@ function probeNativeDebArch(debPath) {
 }
 
 /**
+ * Parses a macOS Mach-O (64-bit thin or universal fat) binary header read-only.
+ */
+export function inspectMachOBinary(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 32) {
+    throw new Error("Invalid Mach-O binary: file is too small");
+  }
+  const magicBE = buf.readUInt32BE(0);
+  const magicLE = buf.readUInt32LE(0);
+  const cpuArch = (cputype) => {
+    if (cputype === 0x01000007) return "x86_64";
+    if (cputype === 0x0100000c) return "arm64";
+    return `unknown-0x${cputype.toString(16)}`;
+  };
+  if (magicLE === 0xfeedfacf) {
+    const cputype = buf.readUInt32LE(4);
+    return { format: "Mach-O-64", archs: [cpuArch(cputype)] };
+  }
+  if (magicBE === 0xfeedfacf) {
+    const cputype = buf.readUInt32BE(4);
+    return { format: "Mach-O-64", archs: [cpuArch(cputype)] };
+  }
+  if (magicBE === 0xcafebabe) {
+    const count = buf.readUInt32BE(4);
+    if (count === 0 || count > 8 || 8 + count * 20 > buf.length) {
+      throw new Error("Invalid Mach-O fat binary header");
+    }
+    const archs = [];
+    for (let i = 0; i < count; i += 1) {
+      archs.push(cpuArch(buf.readUInt32BE(8 + i * 20)));
+    }
+    return { format: "Mach-O-Fat", archs };
+  }
+  throw new Error("Invalid Mach-O binary: unrecognized header magic");
+}
+
+function expectedMacosArch(platform) {
+  if (platform === "macos-arm64") return { binary: "arm64", runner: "ARM64" };
+  if (platform === "macos-x64") return { binary: "x86_64", runner: "X64" };
+  return null;
+}
+
+/**
  * Validates that `bundleDir` contains fresh, nonempty, uniquely matching artifacts
  * whose binary contents match their declared package format before hashing or copying.
  */
@@ -491,12 +533,27 @@ export function validateBundleDir({
   minMtimeMs = null,
   appBinaryPath = null,
   requireAppBinary = false,
+  target = null,
+  runnerArch = null,
+  requireRunnerArch = false,
 }) {
   if (!bundleDir || !fs.existsSync(bundleDir) || !fs.statSync(bundleDir).isDirectory()) {
     throw new Error("Bundle directory does not exist");
   }
   if (minMtimeMs !== null && (!Number.isFinite(minMtimeMs) || minMtimeMs < 0)) {
     throw new Error("Invalid freshness threshold");
+  }
+
+  const expectedTgt = defaultTarget(platform);
+  if (target !== null && expectedTgt !== "unknown" && target !== expectedTgt) {
+    throw new Error(`Target mismatch for ${platform}: got ${target}, expected ${expectedTgt}`);
+  }
+  const macExpect = expectedMacosArch(platform);
+  if (macExpect && requireRunnerArch && !runnerArch) {
+    throw new Error(`Missing native runner architecture evidence (--runner-arch required for ${platform})`);
+  }
+  if (macExpect && runnerArch && runnerArch !== macExpect.runner) {
+    throw new Error(`Runner architecture mismatch for ${platform}: got ${runnerArch}, expected ${macExpect.runner}`);
   }
 
   let verifiedAppBinary = null;
@@ -518,6 +575,13 @@ export function validateBundleDir({
       verifiedAppBinary = inspectPeBinary(fs.readFileSync(appBinaryPath));
       if (verifiedAppBinary.arch !== "x64") {
         throw new Error(`Expected x64 application payload binary, got ${verifiedAppBinary.arch}`);
+      }
+    } else if (macExpect) {
+      verifiedAppBinary = inspectMachOBinary(fs.readFileSync(appBinaryPath));
+      if (!verifiedAppBinary.archs.includes(macExpect.binary)) {
+        throw new Error(
+          `Expected ${macExpect.binary} Mach-O binary for ${platform}, got [${verifiedAppBinary.archs.join(", ")}]`,
+        );
       }
     }
   }
@@ -588,6 +652,11 @@ export function validateBundleDir({
       contentEvidence.separateAppBinaryArch = verifiedAppBinary.arch;
       contentEvidence.separateAppBinaryFormat = verifiedAppBinary.peFormat;
       contentEvidence.payloadArch = "unverified-inside-installer-container";
+    }
+    if (spec.format === "dmg" && verifiedAppBinary) {
+      contentEvidence.separateAppBinaryArch = verifiedAppBinary.archs.join(",");
+      contentEvidence.separateAppBinaryFormat = verifiedAppBinary.format;
+      contentEvidence.payloadArch = "unverified-inside-dmg-container";
     }
     if (spec.format === "deb") {
       const debArch = probeNativeDebArch(filePath);
@@ -700,6 +769,7 @@ export function buildProvenance({
   version = EXPECTED_VERSION,
   identifier = EXPECTED_IDENTIFIER,
   target,
+  runnerArch = null,
   gitRev,
   dirty,
   ciVerified = false,
@@ -710,6 +780,10 @@ export function buildProvenance({
   const validSha = isValidGitSha(gitRev);
   if (ciVerified && (isDirty || !validSha)) {
     throw new Error("Cannot record clean-ci-test-only provenance for dirty or invalid Git state");
+  }
+  const expectedTgt = defaultTarget(platform);
+  if (expectedTgt !== "unknown" && target !== expectedTgt) {
+    throw new Error(`Target mismatch for ${platform}: got ${target}, expected ${expectedTgt}`);
   }
   const buildKind = isDirty || !validSha
     ? "dirty-local-test-only"
@@ -723,6 +797,7 @@ export function buildProvenance({
     identifier,
     platform,
     target,
+    ...(runnerArch ? { runnerArch } : {}),
     gitRevision: gitRev,
     dirty: isDirty,
     buildKind,
@@ -978,6 +1053,8 @@ function main() {
 
   const version = opts.version || EXPECTED_VERSION;
   const minMtimeMs = opts["min-mtime-ms"] ? Number(opts["min-mtime-ms"]) : null;
+  const target = opts.target || defaultTarget(opts.platform);
+  const runnerArch = opts["runner-arch"] || null;
   const validation = validateBundleDir({
     bundleDir: opts["bundle-dir"],
     platform: opts.platform,
@@ -985,6 +1062,9 @@ function main() {
     minMtimeMs,
     appBinaryPath: opts["app-binary"] || null,
     requireAppBinary: Boolean(opts.requireAppBinary),
+    target,
+    runnerArch,
+    requireRunnerArch: requireCleanCi && Boolean(expectedMacosArch(opts.platform)),
   });
 
   const outDir = opts["out-dir"];
@@ -1031,7 +1111,8 @@ function main() {
     platform: opts.platform,
     version,
     identifier: EXPECTED_IDENTIFIER,
-    target: opts.target || defaultTarget(opts.platform),
+    target,
+    runnerArch,
     gitRev: initialGitMeta.gitRev,
     dirty: initialGitMeta.dirty,
     ciVerified: initialEval.ciVerified,

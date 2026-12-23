@@ -2,6 +2,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::activity::{
+    classify_storage_category, normalize_relative_path, ActivityAggregator, ActivityBudget,
+    ActivityEntryKind, ActivityObservation, ActivityProgress, ActivityResult, ActivityRootInfo,
+    ActivityStopReason, ActivityWindow, KnownAppAnchors, ProgressThrottle, RevealCandidate,
+};
 use crate::error::CoreError;
 use crate::folder::{BatchDedupState, DedupError, FileIdentity, ScanBatchOutcome, ScanBudget};
 use crate::model::{FolderObservation, VolumeId, MAX_ELAPSED_MS};
@@ -40,6 +45,8 @@ pub(super) struct UnixStatSnapshot {
     pub(super) blocks: Option<i64>,
     pub(super) mount_id: Option<u64>,
     pub(super) bsd_flags: u32,
+    pub(super) birth_ms: Option<i64>,
+    pub(super) modified_ms: Option<i64>,
 }
 
 /// Classification outcome for a Unix filesystem entry before opening any descriptor.
@@ -487,6 +494,636 @@ pub(super) fn scan_unix_batch_with_ops<O: UnixScannerOps>(
     })
 }
 
+/// Runs a guarded, bounded-FD recent-activity investigation through `UnixScannerOps`.
+///
+/// Never opens regular files, never follows symlinks, never crosses mounts (including
+/// same-device Linux bind mounts via `mount_id`), and never hydrates macOS `SF_DATALESS` items.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn investigate_unix_with_ops<O: UnixScannerOps>(
+    ops: &mut O,
+    root: &ActivityRootInfo,
+    window: ActivityWindow,
+    limit: usize,
+    budget: ActivityBudget,
+    anchors: &KnownAppAnchors,
+    scan_id: u64,
+    cancel: &dyn Cancellation,
+    on_progress: &mut dyn FnMut(ActivityProgress),
+) -> Result<ActivityResult, CoreError> {
+    let policy = ops.policy();
+    let check_every = budget.cancel_check_interval.max(1);
+    let mut agg = ActivityAggregator::new(window, limit, budget.max_identities);
+    let mut throttle = ProgressThrottle::new(std::time::Duration::from_millis(250));
+    let wall_start = Instant::now();
+    let mut entries_seen: u64 = 0;
+
+    if cancel.is_cancelled() {
+        return Ok(agg.finalize(Some(ActivityStopReason::Cancel), scan_id));
+    }
+    if ops.verify_target_mount().is_err() {
+        return Err(if cancel.is_cancelled() {
+            CoreError::Cancelled
+        } else {
+            CoreError::VolumeChanged
+        });
+    }
+    let (initial_dir, root_info) = match ops.open_verified_root(&root.path) {
+        Ok(res) => res,
+        Err(UnixOpenError::TargetLost) => return Err(CoreError::VolumeChanged),
+        Err(_) => return Err(CoreError::FolderUnreadable),
+    };
+    let root_dev = root_info.stat.dev;
+    let root_mount_id = root_info.stat.mount_id;
+    let root_identity = unix_file_identity(root_info.stat.dev, root_info.stat.ino);
+    if root_info.volume_id != root.volume_id
+        || root_identity != root.root_identity
+        || (policy == UnixPlatformPolicy::Linux && root_mount_id.is_none())
+        || (policy == UnixPlatformPolicy::MacOs && (root_info.stat.bsd_flags & SF_DATALESS) != 0)
+    {
+        ops.close_dir(initial_dir);
+        return Err(CoreError::VolumeChanged);
+    }
+
+    let mut initial_opt = Some(initial_dir);
+    let mut stack: Vec<(PathBuf, Vec<FileIdentity>, usize)> = vec![(PathBuf::new(), Vec::new(), 0)];
+    let mut stopped: Option<ActivityStopReason> = None;
+
+    'walk: while let Some((rel_dir, parent_chain, depth)) = stack.pop() {
+        if cancel.is_cancelled() {
+            stopped = Some(ActivityStopReason::Cancel);
+            break;
+        }
+        if wall_start.elapsed() >= budget.max_duration {
+            stopped = Some(ActivityStopReason::Budget);
+            break;
+        }
+
+        let mut dir_handle = if rel_dir.as_os_str().is_empty() {
+            match initial_opt.take() {
+                Some(d) => d,
+                None => {
+                    agg.record_unreadable_dir();
+                    continue;
+                }
+            }
+        } else {
+            match ops.open_verified_subdir(&root.path, &rel_dir, &root_info) {
+                Ok(d) => d,
+                Err(UnixOpenError::TargetLost) => {
+                    if let Some(d) = initial_opt.take() {
+                        ops.close_dir(d);
+                    }
+                    return Err(CoreError::VolumeChanged);
+                }
+                Err(UnixOpenError::CrossMount) => {
+                    agg.record_skip(ActivityEntryKind::Mount);
+                    continue;
+                }
+                Err(UnixOpenError::UnsafeOrSubstituted) => {
+                    agg.record_skip(ActivityEntryKind::Placeholder);
+                    continue;
+                }
+                Err(UnixOpenError::UnreadableDir) => {
+                    agg.record_unreadable_dir();
+                    continue;
+                }
+            }
+        };
+
+        let mut child_dirs: Vec<(PathBuf, Vec<FileIdentity>, usize)> = Vec::new();
+        loop {
+            let entry = match ops.next_entry(&mut dir_handle) {
+                Ok(Some(e)) => e,
+                Ok(None) => break,
+                Err(()) => {
+                    agg.record_unreadable_dir();
+                    break;
+                }
+            };
+            entries_seen = entries_seen.saturating_add(1);
+            if entries_seen % check_every == 0 {
+                if cancel.is_cancelled() {
+                    stopped = Some(ActivityStopReason::Cancel);
+                    break;
+                }
+                if wall_start.elapsed() >= budget.max_duration {
+                    stopped = Some(ActivityStopReason::Budget);
+                    break;
+                }
+                throttle.maybe_emit(entries_seen, on_progress);
+            }
+            if entries_seen > budget.max_entries {
+                stopped = Some(ActivityStopReason::Budget);
+                break;
+            }
+            let Some(snap) = entry.stat else {
+                agg.record_skip(ActivityEntryKind::Unreadable);
+                continue;
+            };
+            match classify_unix_entry(&snap, root_dev, root_mount_id, policy) {
+                UnixEntryKind::Directory => {
+                    if depth >= budget.max_depth {
+                        agg.record_depth_limit();
+                    } else {
+                        let child_rel = if rel_dir.as_os_str().is_empty() {
+                            entry.name
+                        } else {
+                            rel_dir.join(entry.name)
+                        };
+                        let mut next_chain = parent_chain.clone();
+                        next_chain.push(unix_file_identity(snap.dev, snap.ino));
+                        child_dirs.push((child_rel, next_chain, depth + 1));
+                    }
+                }
+                UnixEntryKind::UnsafeDirectory | UnixEntryKind::CloudOnlyFile => {
+                    agg.record_skip(ActivityEntryKind::Placeholder);
+                }
+                UnixEntryKind::UnverifiedMount => {
+                    agg.record_skip(ActivityEntryKind::Unreadable);
+                }
+                UnixEntryKind::SkipCrossMount => {
+                    agg.record_skip(ActivityEntryKind::Mount);
+                }
+                UnixEntryKind::SkipRedirect => {
+                    agg.record_skip(ActivityEntryKind::Symlink);
+                }
+                UnixEntryKind::SkipOther => {
+                    agg.record_skip(ActivityEntryKind::Special);
+                }
+                UnixEntryKind::LocalFile => {
+                    let Some(blocks) = snap.blocks else {
+                        agg.record_skip(ActivityEntryKind::Unreadable);
+                        continue;
+                    };
+                    let Some(alloc) = unix_allocated_bytes(blocks) else {
+                        agg.record_skip(ActivityEntryKind::Unreadable);
+                        continue;
+                    };
+                    let Some(nlink) = snap.nlink else {
+                        agg.record_skip(ActivityEntryKind::Unreadable);
+                        continue;
+                    };
+                    let fid = unix_file_identity(snap.dev, snap.ino);
+                    let display_name = entry.name.to_string_lossy().into_owned();
+                    let rel_parent_str = normalize_relative_path(&rel_dir);
+                    let rel_path_str = if rel_parent_str.is_empty() {
+                        display_name.clone()
+                    } else {
+                        format!("{rel_parent_str}/{display_name}")
+                    };
+                    let full_path = root.path.join(&rel_dir).join(&entry.name);
+                    let category = classify_storage_category(&full_path, anchors, false);
+                    let reveal = Some(RevealCandidate {
+                        rel_parent: rel_dir.clone(),
+                        parent_chain: parent_chain.clone(),
+                        file_name: entry.name.into_os_string(),
+                        file_identity: fid,
+                    });
+                    let dedup_id = if nlink > 1 { Some(fid) } else { None };
+                    agg.record_observation(ActivityObservation {
+                        id: rel_path_str.clone(),
+                        display_name,
+                        rel_parent: rel_parent_str,
+                        sort_label: rel_path_str.to_ascii_lowercase(),
+                        stable_key: rel_path_str,
+                        kind: ActivityEntryKind::Regular,
+                        allocated_bytes: alloc,
+                        logical_bytes: None,
+                        birth_ms: snap.birth_ms,
+                        modified_ms: snap.modified_ms,
+                        links: nlink,
+                        identity: dedup_id,
+                        category,
+                        reveal,
+                    });
+                }
+            }
+        }
+
+        ops.close_dir(dir_handle);
+        if stopped.is_some() {
+            break 'walk;
+        }
+        for item in child_dirs.into_iter().rev() {
+            stack.push(item);
+        }
+    }
+
+    if let Some(d) = initial_opt.take() {
+        ops.close_dir(d);
+    }
+    if stopped.is_none()
+        && (ops.verify_target_mount().is_err()
+            || ops.verify_root_unchanged(&root.path, &root_info).is_err())
+    {
+        return Err(CoreError::VolumeChanged);
+    }
+    on_progress(ActivityProgress {
+        entries_examined: entries_seen,
+        elapsed_ms: throttle.elapsed_ms(),
+    });
+    Ok(agg.finalize(stopped, scan_id))
+}
+
+/// Captures a complete all-files `allocated_unique_v1` snapshot through `UnixScannerOps`.
+///
+/// Enforces bounded FDs, no symlink traversal, Linux `mount_id` checks, macOS `SF_DATALESS`
+/// rejection, hard-link deduplication, and root revalidation before and after traversal.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scan_unix_snapshot_with_ops<O: UnixScannerOps>(
+    ops: &mut O,
+    root: &ActivityRootInfo,
+    budget: ScanBudget,
+    max_identities: usize,
+    max_depth: usize,
+    cancel: &dyn Cancellation,
+    clock_ms: &dyn Fn() -> i64,
+    on_progress: &mut dyn FnMut(crate::snapshot::SnapshotProgress),
+) -> Result<crate::snapshot::SnapshotMeasurement, CoreError> {
+    use crate::snapshot::{
+        SnapshotFailureReason, SnapshotMeasurement, SnapshotProgress, SNAPSHOT_ALLOCATION_METRIC,
+        SNAPSHOT_POLICY_VERSION, SNAPSHOT_SCHEMA_VERSION,
+    };
+
+    if cancel.is_cancelled() {
+        return Err(CoreError::Cancelled);
+    }
+    let started_ms = clock_ms();
+    let policy = ops.policy();
+    let check_every = budget.cancel_check_interval.max(1);
+    let wall_start = Instant::now();
+    let mut throttle = ProgressThrottle::new(std::time::Duration::from_millis(250));
+    let mut dedup = BatchDedupState::new(max_identities);
+    let mut folder_seen: HashSet<FileIdentity> = HashSet::new();
+
+    if ops.verify_target_mount().is_err() {
+        return Err(if cancel.is_cancelled() {
+            CoreError::Cancelled
+        } else {
+            CoreError::VolumeChanged
+        });
+    }
+    let (initial_dir, root_info) = match ops.open_verified_root(&root.path) {
+        Ok(res) => res,
+        Err(UnixOpenError::TargetLost) => return Err(CoreError::VolumeChanged),
+        Err(_) => return Err(CoreError::FolderUnreadable),
+    };
+    let root_dev = root_info.stat.dev;
+    let root_mount_id = root_info.stat.mount_id;
+    let root_identity = unix_file_identity(root_info.stat.dev, root_info.stat.ino);
+    if root_info.volume_id != root.volume_id
+        || root_identity != root.root_identity
+        || (policy == UnixPlatformPolicy::Linux && root_mount_id.is_none())
+        || (policy == UnixPlatformPolicy::MacOs && (root_info.stat.bsd_flags & SF_DATALESS) != 0)
+    {
+        ops.close_dir(initial_dir);
+        return Err(CoreError::VolumeChanged);
+    }
+
+    let mut bytes: u64 = 0;
+    let mut file_count: u64 = 0;
+    let mut entries_examined: u64 = 0;
+    let mut unreadable_dirs: u64 = 0;
+    let mut unreadable_files: u64 = 0;
+    let mut cloud_only_files: u64 = 0;
+    let mut skips_redirect: u64 = 0;
+    let mut skips_mount: u64 = 0;
+    let mut skips_other: u64 = 0;
+    let mut depth_limit_hit = false;
+    let mut budget_hit = false;
+    let mut reliable = true;
+    let mut first_failure: Option<SnapshotFailureReason> = None;
+    let set_fail = |flag: &mut bool, slot: &mut Option<SnapshotFailureReason>, r| {
+        *flag = false;
+        if slot.is_none() {
+            *slot = Some(r);
+        }
+    };
+
+    let mut initial_opt = Some(initial_dir);
+    let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::new(), 0)];
+    let mut cancelled = false;
+
+    'walk: while let Some((rel_dir, depth)) = stack.pop() {
+        if cancel.is_cancelled() {
+            cancelled = true;
+            break;
+        }
+        if wall_start.elapsed() >= budget.max_duration {
+            budget_hit = true;
+            set_fail(
+                &mut reliable,
+                &mut first_failure,
+                SnapshotFailureReason::BudgetExhausted,
+            );
+            break;
+        }
+
+        let mut dir_handle = if rel_dir.as_os_str().is_empty() {
+            match initial_opt.take() {
+                Some(d) => d,
+                None => {
+                    unreadable_dirs = unreadable_dirs.saturating_add(1);
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::UnreadableEntries,
+                    );
+                    continue;
+                }
+            }
+        } else {
+            match ops.open_verified_subdir(&root.path, &rel_dir, &root_info) {
+                Ok(d) => d,
+                Err(UnixOpenError::TargetLost) => {
+                    if let Some(d) = initial_opt.take() {
+                        ops.close_dir(d);
+                    }
+                    return Err(CoreError::VolumeChanged);
+                }
+                Err(UnixOpenError::CrossMount) => {
+                    skips_mount = skips_mount.saturating_add(1);
+                    continue;
+                }
+                Err(UnixOpenError::UnsafeOrSubstituted) => {
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::UnsafeRedirectOrPlaceholder,
+                    );
+                    dedup.mark_unreliable();
+                    continue;
+                }
+                Err(UnixOpenError::UnreadableDir) => {
+                    unreadable_dirs = unreadable_dirs.saturating_add(1);
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::UnreadableEntries,
+                    );
+                    continue;
+                }
+            }
+        };
+
+        let mut child_dirs: Vec<(PathBuf, usize)> = Vec::new();
+        let mut stop_dir = false;
+        loop {
+            let entry = match ops.next_entry(&mut dir_handle) {
+                Ok(Some(e)) => e,
+                Ok(None) => break,
+                Err(()) => {
+                    unreadable_dirs = unreadable_dirs.saturating_add(1);
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::UnreadableEntries,
+                    );
+                    break;
+                }
+            };
+            entries_examined = entries_examined.saturating_add(1);
+            if entries_examined % check_every == 0 {
+                if cancel.is_cancelled() {
+                    cancelled = true;
+                    stop_dir = true;
+                    break;
+                }
+                if wall_start.elapsed() >= budget.max_duration {
+                    budget_hit = true;
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::BudgetExhausted,
+                    );
+                    stop_dir = true;
+                    break;
+                }
+                let mut adapter = |p: ActivityProgress| {
+                    on_progress(SnapshotProgress {
+                        entries_examined: p.entries_examined,
+                        elapsed_ms: p.elapsed_ms,
+                    });
+                };
+                throttle.maybe_emit(entries_examined, &mut adapter);
+            }
+            if entries_examined > budget.max_entries {
+                budget_hit = true;
+                set_fail(
+                    &mut reliable,
+                    &mut first_failure,
+                    SnapshotFailureReason::BudgetExhausted,
+                );
+                stop_dir = true;
+                break;
+            }
+            let Some(snap) = entry.stat else {
+                unreadable_files = unreadable_files.saturating_add(1);
+                set_fail(
+                    &mut reliable,
+                    &mut first_failure,
+                    SnapshotFailureReason::UnreadableEntries,
+                );
+                dedup.mark_unreliable();
+                continue;
+            };
+            match classify_unix_entry(&snap, root_dev, root_mount_id, policy) {
+                UnixEntryKind::Directory => {
+                    if depth >= max_depth {
+                        depth_limit_hit = true;
+                        set_fail(
+                            &mut reliable,
+                            &mut first_failure,
+                            SnapshotFailureReason::DepthLimit,
+                        );
+                    } else {
+                        let child_rel = if rel_dir.as_os_str().is_empty() {
+                            entry.name
+                        } else {
+                            rel_dir.join(entry.name)
+                        };
+                        child_dirs.push((child_rel, depth + 1));
+                    }
+                }
+                UnixEntryKind::UnsafeDirectory => {
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::UnsafeRedirectOrPlaceholder,
+                    );
+                    dedup.mark_unreliable();
+                }
+                UnixEntryKind::UnverifiedMount => {
+                    unreadable_dirs = unreadable_dirs.saturating_add(1);
+                    set_fail(
+                        &mut reliable,
+                        &mut first_failure,
+                        SnapshotFailureReason::UnreadableEntries,
+                    );
+                    dedup.mark_unreliable();
+                }
+                UnixEntryKind::CloudOnlyFile => {
+                    cloud_only_files = cloud_only_files.saturating_add(1);
+                }
+                UnixEntryKind::SkipCrossMount => {
+                    skips_mount = skips_mount.saturating_add(1);
+                }
+                UnixEntryKind::SkipRedirect => {
+                    skips_redirect = skips_redirect.saturating_add(1);
+                }
+                UnixEntryKind::SkipOther => {
+                    skips_other = skips_other.saturating_add(1);
+                }
+                UnixEntryKind::LocalFile => {
+                    let Some(blocks) = snap.blocks else {
+                        unreadable_files = unreadable_files.saturating_add(1);
+                        set_fail(
+                            &mut reliable,
+                            &mut first_failure,
+                            SnapshotFailureReason::UnreadableEntries,
+                        );
+                        dedup.mark_unreliable();
+                        continue;
+                    };
+                    let Some(alloc) = unix_allocated_bytes(blocks) else {
+                        unreadable_files = unreadable_files.saturating_add(1);
+                        set_fail(
+                            &mut reliable,
+                            &mut first_failure,
+                            SnapshotFailureReason::UnreadableEntries,
+                        );
+                        dedup.mark_unreliable();
+                        continue;
+                    };
+                    let Some(nlink) = snap.nlink.filter(|&n| n > 0) else {
+                        unreadable_files = unreadable_files.saturating_add(1);
+                        set_fail(
+                            &mut reliable,
+                            &mut first_failure,
+                            SnapshotFailureReason::UnreadableEntries,
+                        );
+                        dedup.mark_unreliable();
+                        continue;
+                    };
+                    if nlink == 1 {
+                        file_count = file_count.saturating_add(1);
+                        if let Some(sum) = bytes.checked_add(alloc) {
+                            bytes = sum;
+                        } else {
+                            set_fail(
+                                &mut reliable,
+                                &mut first_failure,
+                                SnapshotFailureReason::Overflow,
+                            );
+                            dedup.mark_unreliable();
+                        }
+                        if !dedup.record_single_link(alloc) {
+                            set_fail(
+                                &mut reliable,
+                                &mut first_failure,
+                                SnapshotFailureReason::Overflow,
+                            );
+                        }
+                    } else {
+                        let id = unix_file_identity(snap.dev, snap.ino);
+                        match dedup.record_multi_link(id, alloc, &mut folder_seen) {
+                            Ok(true) => {
+                                file_count = file_count.saturating_add(1);
+                                if let Some(sum) = bytes.checked_add(alloc) {
+                                    bytes = sum;
+                                } else {
+                                    set_fail(
+                                        &mut reliable,
+                                        &mut first_failure,
+                                        SnapshotFailureReason::Overflow,
+                                    );
+                                    dedup.mark_unreliable();
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(DedupError::Inconsistent) => {
+                                set_fail(
+                                    &mut reliable,
+                                    &mut first_failure,
+                                    SnapshotFailureReason::InconsistentHardLink,
+                                );
+                            }
+                            Err(DedupError::BudgetExceeded) => {
+                                set_fail(
+                                    &mut reliable,
+                                    &mut first_failure,
+                                    SnapshotFailureReason::IdentityLimit,
+                                );
+                            }
+                            Err(DedupError::Overflow) => {
+                                set_fail(
+                                    &mut reliable,
+                                    &mut first_failure,
+                                    SnapshotFailureReason::Overflow,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ops.close_dir(dir_handle);
+        if stop_dir {
+            break 'walk;
+        }
+        for item in child_dirs.into_iter().rev() {
+            stack.push(item);
+        }
+    }
+
+    if let Some(d) = initial_opt.take() {
+        ops.close_dir(d);
+    }
+    if cancelled || cancel.is_cancelled() {
+        return Err(CoreError::Cancelled);
+    }
+    if ops.verify_target_mount().is_err()
+        || ops.verify_root_unchanged(&root.path, &root_info).is_err()
+    {
+        return Err(CoreError::VolumeChanged);
+    }
+    let finished_ms = clock_ms().max(started_ms);
+    let complete = reliable
+        && unreadable_dirs == 0
+        && unreadable_files == 0
+        && !depth_limit_hit
+        && !budget_hit
+        && dedup.union_bytes().is_some();
+
+    on_progress(SnapshotProgress {
+        entries_examined,
+        elapsed_ms: throttle.elapsed_ms(),
+    });
+
+    Ok(SnapshotMeasurement {
+        started_ms,
+        finished_ms,
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        policy_version: SNAPSHOT_POLICY_VERSION,
+        allocation_metric: SNAPSHOT_ALLOCATION_METRIC,
+        complete,
+        allocated_bytes: if complete { Some(bytes) } else { None },
+        file_count,
+        entries_examined,
+        unreadable_dirs,
+        unreadable_files,
+        cloud_only_files,
+        skips_redirect,
+        skips_mount,
+        skips_other,
+        depth_limit_hit,
+        budget_hit,
+        failure_reason: if complete { None } else { first_failure },
+        volume_space: None,
+        root_verified_after: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -505,6 +1142,8 @@ mod tests {
             blocks: Some(8),
             mount_id: Some(100),
             bsd_flags: 0,
+            birth_ms: None,
+            modified_ms: None,
         }
     }
 
@@ -612,6 +1251,8 @@ mod tests {
             blocks: Some(8),
             mount_id,
             bsd_flags: 0,
+            birth_ms: None,
+            modified_ms: None,
         };
         assert_eq!(
             classify_unix_entry(
@@ -806,6 +1447,8 @@ mod tests {
                 blocks: Some(8),
                 mount_id: Some(mount_id),
                 bsd_flags: 0,
+                birth_ms: None,
+                modified_ms: None,
             },
         }
     }
@@ -828,6 +1471,8 @@ mod tests {
                 blocks,
                 mount_id,
                 bsd_flags: 0,
+                birth_ms: None,
+                modified_ms: None,
             }),
         }
     }
@@ -920,6 +1565,8 @@ mod tests {
                     blocks: Some(8),
                     mount_id: None,
                     bsd_flags: 0,
+                    birth_ms: None,
+                    modified_ms: None,
                 }),
             }],
         );
@@ -937,6 +1584,8 @@ mod tests {
                         blocks: Some(8),
                         mount_id: Some(1),
                         bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: None,
                     }),
                 },
             ],
@@ -995,6 +1644,8 @@ mod tests {
                     blocks: Some(8),
                     mount_id: Some(1),
                     bsd_flags: 0,
+                    birth_ms: None,
+                    modified_ms: None,
                 }),
             });
             spy.dirs.insert(
@@ -1043,6 +1694,8 @@ mod tests {
                         blocks: Some(8),
                         mount_id: Some(1),
                         bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: None,
                     }),
                 }],
             );
@@ -1126,6 +1779,8 @@ mod tests {
                     blocks: Some(8),
                     mount_id: None,
                     bsd_flags: SF_DATALESS,
+                    birth_ms: None,
+                    modified_ms: None,
                 },
             }),
         );
@@ -1141,6 +1796,8 @@ mod tests {
                     blocks: Some(8),
                     mount_id: None,
                     bsd_flags: 0,
+                    birth_ms: None,
+                    modified_ms: None,
                 },
             }),
         );
@@ -1156,6 +1813,8 @@ mod tests {
                     blocks: Some(8),
                     mount_id: None,
                     bsd_flags: 0,
+                    birth_ms: None,
+                    modified_ms: None,
                 }),
             }],
         );
@@ -1212,6 +1871,8 @@ mod tests {
                     blocks: Some(8),
                     mount_id: Some(1),
                     bsd_flags: 0,
+                    birth_ms: None,
+                    modified_ms: None,
                 }),
             }],
         );
@@ -1252,5 +1913,264 @@ mod tests {
             Err(CoreError::VolumeChanged)
         );
         assert_eq!(post_lost.open_fds, 0);
+    }
+
+    #[test]
+    fn unix_activity_walker_handles_unknown_time_cross_mount_links_and_cancel() {
+        let root_path = PathBuf::from("/vol/project");
+        let root_info = linux_root(17, 1, 1);
+        let root = ActivityRootInfo {
+            label: "project".to_string(),
+            scope_description: "Local volume folder",
+            path: root_path.clone(),
+            volume_id: root_info.volume_id.clone(),
+            root_identity: unix_file_identity(17, 1),
+        };
+        let window = ActivityWindow {
+            from_ms: 1_000,
+            until_ms: 2_000,
+        };
+        let mut spy = SpyUnixOps::new(UnixPlatformPolicy::Linux, 1);
+        spy.root_results.insert(root_path.clone(), Ok(root_info));
+        spy.dirs.insert(
+            (root_path.clone(), PathBuf::new()),
+            vec![
+                UnixDirEntry {
+                    name: PathBuf::from("no-birth.bin"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 10,
+                        file_type: UnixFileType::Regular,
+                        nlink: Some(1),
+                        blocks: Some(8),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: Some(1_500),
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("unknown-time.bin"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 11,
+                        file_type: UnixFileType::Regular,
+                        nlink: Some(1),
+                        blocks: Some(8),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: None,
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("bind-mount"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 12,
+                        file_type: UnixFileType::Directory,
+                        nlink: Some(2),
+                        blocks: Some(8),
+                        mount_id: Some(2),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: None,
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("link-a"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 99,
+                        file_type: UnixFileType::Regular,
+                        nlink: Some(2),
+                        blocks: Some(4),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: Some(1_200),
+                        modified_ms: Some(1_200),
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("link-b"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 99,
+                        file_type: UnixFileType::Regular,
+                        nlink: Some(2),
+                        blocks: Some(4),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: Some(1_200),
+                        modified_ms: Some(1_200),
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("sym"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 15,
+                        file_type: UnixFileType::Symlink,
+                        nlink: Some(1),
+                        blocks: Some(0),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: Some(1_500),
+                    }),
+                },
+            ],
+        );
+
+        let res = investigate_unix_with_ops(
+            &mut spy,
+            &root,
+            window,
+            50,
+            ActivityBudget::default(),
+            &KnownAppAnchors::default(),
+            1,
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(res.status, crate::activity::ActivityStatus::Partial);
+        assert_eq!(res.created_bytes, 2_048);
+        assert_eq!(res.modified_bytes, 4_096);
+        assert_eq!(res.unknown_time, 1);
+        assert_eq!(res.skips.mounts, 1);
+        assert_eq!(res.skips.symlinks, 1);
+        assert!(res.had_unavailable_birth);
+        assert_eq!(spy.open_fds, 0);
+
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        let cres = investigate_unix_with_ops(
+            &mut spy,
+            &root,
+            window,
+            50,
+            ActivityBudget::default(),
+            &KnownAppAnchors::default(),
+            2,
+            &cancelled,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(cres.status, crate::activity::ActivityStatus::Cancelled);
+        assert_eq!(spy.open_fds, 0);
+    }
+
+    #[test]
+    fn scan_unix_snapshot_with_ops_checks_mounts_hardlinks_and_missing_fields() {
+        let root_path = PathBuf::from("/fake/snap");
+        let root_info = linux_root(17, 1, 1);
+        let root = ActivityRootInfo {
+            label: "snap".to_string(),
+            scope_description: "Local volume folder",
+            path: root_path.clone(),
+            volume_id: root_info.volume_id.clone(),
+            root_identity: unix_file_identity(17, 1),
+        };
+        let mut spy = SpyUnixOps::new(UnixPlatformPolicy::Linux, 1);
+        spy.root_results.insert(root_path.clone(), Ok(root_info));
+        spy.dirs.insert(
+            (root_path.clone(), PathBuf::new()),
+            vec![
+                UnixDirEntry {
+                    name: PathBuf::from("a.bin"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 50,
+                        file_type: UnixFileType::Regular,
+                        nlink: Some(2),
+                        blocks: Some(8),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: Some(10),
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("a-link.bin"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 50,
+                        file_type: UnixFileType::Regular,
+                        nlink: Some(2),
+                        blocks: Some(8),
+                        mount_id: Some(1),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: Some(10),
+                    }),
+                },
+                UnixDirEntry {
+                    name: PathBuf::from("bind-mount"),
+                    stat: Some(UnixStatSnapshot {
+                        dev: 17,
+                        ino: 60,
+                        file_type: UnixFileType::Directory,
+                        nlink: Some(2),
+                        blocks: Some(8),
+                        mount_id: Some(99),
+                        bsd_flags: 0,
+                        birth_ms: None,
+                        modified_ms: Some(10),
+                    }),
+                },
+            ],
+        );
+
+        let m = scan_unix_snapshot_with_ops(
+            &mut spy,
+            &root,
+            ScanBudget::default(),
+            100,
+            MAX_SCAN_DEPTH,
+            &CancelToken::new(),
+            &|| 1000,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(m.complete);
+        assert_eq!(m.allocated_bytes, Some(4_096));
+        assert_eq!(m.file_count, 1);
+        assert_eq!(m.skips_mount, 1);
+        assert_eq!(spy.open_fds, 0);
+
+        // Missing `blocks` fails closed (incomplete, None bytes).
+        spy.dirs
+            .get_mut(&(root_path, PathBuf::new()))
+            .unwrap()
+            .push(UnixDirEntry {
+                name: PathBuf::from("unknown-blocks.bin"),
+                stat: Some(UnixStatSnapshot {
+                    dev: 17,
+                    ino: 70,
+                    file_type: UnixFileType::Regular,
+                    nlink: Some(1),
+                    blocks: None,
+                    mount_id: Some(1),
+                    bsd_flags: 0,
+                    birth_ms: None,
+                    modified_ms: Some(10),
+                }),
+            });
+        let partial = scan_unix_snapshot_with_ops(
+            &mut spy,
+            &root,
+            ScanBudget::default(),
+            100,
+            MAX_SCAN_DEPTH,
+            &CancelToken::new(),
+            &|| 2000,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!partial.complete);
+        assert_eq!(partial.allocated_bytes, None);
+        assert_eq!(partial.unreadable_files, 1);
+        assert_eq!(spy.open_fds, 0);
     }
 }

@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       package_test_builds:
-        description: "Build unsigned, unnotarized test-only packages after windows, ubuntu, macos, and website CI jobs pass"
+        description: "Build unsigned, unnotarized test-only packages (Windows x64 NSIS, Linux amd64 DEB+AppImage, macOS ARM64 DMG, macOS Intel x64 DMG) after validation jobs pass"
         type: boolean
         required: false
         default: false
@@ -73,8 +73,25 @@ jobs:
       - name: Test src-tauri
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
+      - name: Validate recognition rules catalog
+        run: node tools/validate-recognition-rules.mjs
+
       - name: Run Node unit tests
-        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs desktop/test/activity.test.mjs desktop/test/activity-lifecycle.test.mjs desktop/test/compare-selection.test.mjs desktop/test/snapshot.test.mjs desktop/test/history.test.mjs desktop/test/time.test.mjs desktop/test/report.test.mjs tools/test/recognition-rules.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run immutable M23 recent-activity oracle
+        shell: pwsh
+        run: |
+          $cases = Join-Path $env:RUNNER_TEMP "wg-recent-cases.json"
+          $report = Join-Path $env:RUNNER_TEMP "wg-recent-report.json"
+          node qa/acceptance/recent-activity-oracle.mjs inputs $cases
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:WG_CASES = $cases
+          $env:WG_REPORT = $report
+          cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --test recent_contract -- --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node qa/acceptance/recent-activity-oracle.mjs check $report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run QA acceptance suite
         shell: pwsh
@@ -183,8 +200,19 @@ jobs:
       - name: Test src-tauri
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
+      - name: Validate recognition rules catalog
+        run: node tools/validate-recognition-rules.mjs
+
       - name: Run Node unit tests
-        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs desktop/test/activity.test.mjs desktop/test/activity-lifecycle.test.mjs desktop/test/compare-selection.test.mjs desktop/test/snapshot.test.mjs desktop/test/history.test.mjs desktop/test/time.test.mjs desktop/test/report.test.mjs tools/test/recognition-rules.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run immutable M23 recent-activity oracle
+        run: |
+          CASES="${RUNNER_TEMP}/wg-recent-cases.json"
+          REPORT="${RUNNER_TEMP}/wg-recent-report.json"
+          node qa/acceptance/recent-activity-oracle.mjs inputs "$CASES"
+          WG_CASES="$CASES" WG_REPORT="$REPORT" cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --test recent_contract -- --ignored
+          node qa/acceptance/recent-activity-oracle.mjs check "$REPORT"
 
       - name: Run QA acceptance suite
         env:
@@ -244,8 +272,19 @@ jobs:
       - name: Test src-tauri
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
+      - name: Validate recognition rules catalog
+        run: node tools/validate-recognition-rules.mjs
+
       - name: Run Node unit tests
-        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs desktop/test/activity.test.mjs desktop/test/activity-lifecycle.test.mjs desktop/test/compare-selection.test.mjs desktop/test/snapshot.test.mjs desktop/test/history.test.mjs desktop/test/time.test.mjs desktop/test/report.test.mjs tools/test/recognition-rules.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run immutable M23 recent-activity oracle
+        run: |
+          CASES="${RUNNER_TEMP}/wg-recent-cases.json"
+          REPORT="${RUNNER_TEMP}/wg-recent-report.json"
+          node qa/acceptance/recent-activity-oracle.mjs inputs "$CASES"
+          WG_CASES="$CASES" WG_REPORT="$REPORT" cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --test recent_contract -- --ignored
+          node qa/acceptance/recent-activity-oracle.mjs check "$REPORT"
 
       - name: Run QA acceptance suite
         env:
@@ -313,8 +352,19 @@ jobs:
       - name: Test src-tauri
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
 
+      - name: Validate recognition rules catalog
+        run: node tools/validate-recognition-rules.mjs
+
       - name: Run Node unit tests
-        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs desktop/test/activity.test.mjs desktop/test/activity-lifecycle.test.mjs desktop/test/compare-selection.test.mjs desktop/test/snapshot.test.mjs desktop/test/history.test.mjs desktop/test/time.test.mjs desktop/test/report.test.mjs tools/test/recognition-rules.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run immutable M23 recent-activity oracle
+        run: |
+          CASES="${RUNNER_TEMP}/wg-recent-cases.json"
+          REPORT="${RUNNER_TEMP}/wg-recent-report.json"
+          node qa/acceptance/recent-activity-oracle.mjs inputs "$CASES"
+          WG_CASES="$CASES" WG_REPORT="$REPORT" cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --test recent_contract -- --ignored
+          node qa/acceptance/recent-activity-oracle.mjs check "$REPORT"
 
       - name: Run QA acceptance suite
         env:
@@ -562,26 +612,16 @@ jobs:
             echo "::error::Source working tree is dirty before build: $DIRTY"
             exit 1
           fi
-          case "${{ runner.arch }}" in
-            ARM64)
-              PKG_PLATFORM=macos-arm64
-              PKG_TARGET=aarch64-apple-darwin
-              ;;
-            X64)
-              PKG_PLATFORM=macos-x64
-              PKG_TARGET=x86_64-apple-darwin
-              ;;
-            *)
-              echo "::error::Unsupported macOS runner architecture: ${{ runner.arch }}"
-              exit 1
-              ;;
-          esac
-          echo "PKG_PLATFORM=$PKG_PLATFORM" >> "$GITHUB_ENV"
-          echo "PKG_TARGET=$PKG_TARGET" >> "$GITHUB_ENV"
+          if [ "${{ runner.arch }}" != "ARM64" ] || [ "$(uname -m)" != "arm64" ]; then
+            echo "::error::Expected Apple Silicon ARM64 runner, got runner.arch=${{ runner.arch }} uname=$(uname -m)"
+            exit 1
+          fi
+          echo "PKG_PLATFORM=macos-arm64" >> "$GITHUB_ENV"
+          echo "PKG_TARGET=aarch64-apple-darwin" >> "$GITHUB_ENV"
           echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
-          echo "PKG_OUT_DIR=${RUNNER_TEMP}/whatgrew-dist-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${PKG_PLATFORM}" >> "$GITHUB_ENV"
+          echo "PKG_OUT_DIR=${RUNNER_TEMP}/whatgrew-dist-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/macos-arm64" >> "$GITHUB_ENV"
 
-      - name: Build unsigned, unnotarized macOS DMG test package
+      - name: Build unsigned, unnotarized macOS ARM64 DMG test package
         working-directory: desktop
         run: npm run tauri build -- --bundles dmg --no-sign --ci -- --locked
 
@@ -597,9 +637,13 @@ jobs:
             echo "::error::Source working tree is dirty after build: $DIRTY"
             exit 1
           fi
+          lipo -archs desktop/src-tauri/target/release/whatgrew-desktop
           node tools/verify-packages.mjs \
             --platform "$PKG_PLATFORM" \
             --bundle-dir desktop/src-tauri/target/release/bundle \
+            --app-binary desktop/src-tauri/target/release/whatgrew-desktop \
+            --require-app-binary \
+            --runner-arch ARM64 \
             --out-dir "$PKG_OUT_DIR" \
             --min-mtime-ms "$PKG_START_MS" \
             --target "$PKG_TARGET" \
@@ -617,10 +661,98 @@ jobs:
             --dir "$PKG_OUT_DIR"
           (cd "$PKG_OUT_DIR" && shasum -a 256 -c SHA256SUMS)
 
-      - name: Upload unsigned macOS test artifact
+      - name: Upload unsigned macOS ARM64 test artifact
         uses: actions/upload-artifact@v4
         with:
-          name: whatgrew-0.1.0-macos-${{ runner.arch }}-unsigned-test-only
+          name: whatgrew-0.1.0-macos-arm64-unsigned-test-only
+          path: ${{ env.PKG_OUT_DIR }}
+          retention-days: 7
+          if-no-files-found: error
+
+  package-macos-intel:
+    if: github.event_name == 'workflow_dispatch' && inputs.package_test_builds == true
+    needs: [windows, ubuntu, macos, macos-intel-diagnostic, website]
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Record runner architecture, build start timestamp and output directory
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source HEAD ($HEAD_SHA) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
+          DIRTY=$(git status --porcelain=v1 --untracked-files=all)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::Source working tree is dirty before build: $DIRTY"
+            exit 1
+          fi
+          if [ "${{ runner.arch }}" != "X64" ] || [ "$(uname -m)" != "x86_64" ]; then
+            echo "::error::Expected Intel macOS X64 runner, got runner.arch=${{ runner.arch }} uname=$(uname -m)"
+            exit 1
+          fi
+          echo "PKG_PLATFORM=macos-x64" >> "$GITHUB_ENV"
+          echo "PKG_TARGET=x86_64-apple-darwin" >> "$GITHUB_ENV"
+          echo "PKG_START_MS=$(date +%s000)" >> "$GITHUB_ENV"
+          echo "PKG_OUT_DIR=${RUNNER_TEMP}/whatgrew-dist-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/macos-x64" >> "$GITHUB_ENV"
+
+      - name: Build unsigned, unnotarized macOS Intel DMG test package
+        working-directory: desktop
+        run: npm run tauri build -- --bundles dmg --no-sign --ci -- --locked
+
+      - name: Validate artifact, generate SHA256SUMS and provenance
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source HEAD ($HEAD_SHA) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
+          DIRTY=$(git status --porcelain=v1 --untracked-files=all)
+          if [ -n "$DIRTY" ]; then
+            echo "::error::Source working tree is dirty after build: $DIRTY"
+            exit 1
+          fi
+          lipo -archs desktop/src-tauri/target/release/whatgrew-desktop
+          node tools/verify-packages.mjs \
+            --platform "$PKG_PLATFORM" \
+            --bundle-dir desktop/src-tauri/target/release/bundle \
+            --app-binary desktop/src-tauri/target/release/whatgrew-desktop \
+            --require-app-binary \
+            --runner-arch X64 \
+            --out-dir "$PKG_OUT_DIR" \
+            --min-mtime-ms "$PKG_START_MS" \
+            --target "$PKG_TARGET" \
+            --require-clean-ci \
+            --expected-git-sha "$GITHUB_SHA" \
+            --copy-artifacts
+          DMG_FILES=("$PKG_OUT_DIR"/*.dmg)
+          if [ "${#DMG_FILES[@]}" -ne 1 ] || [ ! -f "${DMG_FILES[0]}" ]; then
+            echo "::error::Expected exactly 1 DMG in $PKG_OUT_DIR"
+            exit 1
+          fi
+          hdiutil verify "${DMG_FILES[0]}"
+          node tools/verify-packages.mjs \
+            --verify-sums "$PKG_OUT_DIR/SHA256SUMS" \
+            --dir "$PKG_OUT_DIR"
+          (cd "$PKG_OUT_DIR" && shasum -a 256 -c SHA256SUMS)
+
+      - name: Upload unsigned macOS Intel test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatgrew-0.1.0-macos-x64-unsigned-test-only
           path: ${{ env.PKG_OUT_DIR }}
           retention-days: 7
           if-no-files-found: error

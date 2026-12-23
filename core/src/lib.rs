@@ -5,17 +5,32 @@
 //! The measurement state machine, replay codec, and iterative folder scanner are portable.
 //! Native Windows disk-space and volume-identity calls are isolated under `platform::windows`.
 
+pub mod activity;
 pub mod error;
 pub mod folder;
 pub mod json;
 pub mod measure;
 pub mod model;
 pub mod platform;
+pub mod recognition;
 pub mod record;
+pub mod snapshot;
 
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+
+pub use crate::activity::{
+    aggregate_activity, can_reveal_on_current_platform, classify_storage_category,
+    filetime_to_unix_ms, folder_display_label, normalize_relative_path, sanitize_display_label,
+    unix_timespec_to_ms, ActivityAggregator, ActivityBucket, ActivityBudget, ActivityCategory,
+    ActivityEntryKind, ActivityFilter, ActivityObservation, ActivityProgress, ActivityResult,
+    ActivityRootInfo, ActivityRow, ActivitySkips, ActivityStatus, ActivityStopReason,
+    ActivityWindow, KnownAppAnchors, ProgressThrottle, RevealCandidate, TimeWindowPreset,
+    CATEGORY_ARCHIVES, CATEGORY_HUGGINGFACE_CACHE, CATEGORY_NODE_MODULES, CATEGORY_OLLAMA_MODELS,
+    CATEGORY_OTHER, CATEGORY_VIDEO, CATEGORY_XCODE_DERIVED_DATA, DEFAULT_ACTIVITY_LIMIT,
+    MAX_ACTIVITY_LIMIT,
+};
 
 pub use crate::error::CoreError;
 pub use crate::folder::{
@@ -49,19 +64,32 @@ pub use crate::model::{
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use crate::platform::SignalCancelGuard;
 pub use crate::platform::{
-    drive_volume_id, list_fixed_drives, probe_volume_target, record_drive,
+    drive_volume_id, investigate_folder, list_fixed_drives, measure_folder_snapshot,
+    probe_activity_root, probe_volume_space, probe_volume_target, record_drive,
     record_drive_with_folders, record_drive_with_observer, record_drive_with_stop,
-    record_target_with_folders, record_target_with_folders_expecting, target_volume_id,
-    validate_folders_for_target, validate_folders_for_target_with_id, volume_id_for_path,
+    record_target_with_folders, record_target_with_folders_expecting, reveal_verified_path,
+    target_volume_id, validate_folders_for_target, validate_folders_for_target_with_id,
+    volume_id_for_path,
 };
 #[cfg(windows)]
 pub use crate::platform::{ConsoleCtrlGuard, Win32FolderFs};
+pub use crate::recognition::{
+    classify_with_rules, RecognitionPlatform, CATEGORY_ANDROID_SDK_CACHE, CATEGORY_CARGO_REGISTRY,
+    CATEGORY_GRADLE_CACHES, CATEGORY_LM_STUDIO_MODELS, CATEGORY_MAVEN_REPOSITORY,
+    CATEGORY_MODEL_WEIGHTS, CATEGORY_NPM_CACHE, CATEGORY_PIP_CACHE, CATEGORY_PNPM_STORE,
+    CATEGORY_STEAM_LIBRARY,
+};
 pub use crate::record::{
     record_session, record_session_with_folders, record_session_with_folders_v3,
     record_session_with_observer, record_session_with_stop, CancelToken, Cancellation, Clock,
     ExpectingVolumeProvider, MonotonicClock, SampleObserver, SampleReadError, StopSignal,
     StopToken, ThreadedVolumeProvider, VolumeError, VolumeProvider, VolumeReading,
     DEFAULT_PROBE_TIMEOUT,
+};
+pub use crate::snapshot::{
+    scan_snapshot_with_fs, SnapshotFailureReason, SnapshotMeasurement, SnapshotProgress,
+    VolumeSpaceReading, SNAPSHOT_ALLOCATION_METRIC, SNAPSHOT_POLICY_VERSION,
+    SNAPSHOT_SCHEMA_VERSION,
 };
 
 fn read_bounded_regular_file(path: &Path) -> Result<Vec<u8>, CoreError> {

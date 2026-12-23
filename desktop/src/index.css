@@ -4,38 +4,45 @@
   color-scheme: light dark;
   --bg: #f6f8fa;
   --panel: #ffffff;
-  --panel-alt: #f0f3f6;
+  --panel-alt: #eef2f6;
   --text: #141d26;
-  --muted: #556170;
-  --dim: #626c7a;
-  --border: rgba(20, 37, 60, 0.12);
+  --muted: #4b5665;
+  --dim: #5d6775;
+  --border: rgba(20, 37, 60, 0.14);
+  --border-strong: rgba(20, 37, 60, 0.24);
   --grid: rgba(20, 37, 60, 0.08);
   --accent: #047e64;
+  --accent-hover: #036953;
   --accent-ink: #ffffff;
-  --accent-tint: rgba(4, 126, 100, 0.11);
+  --accent-tint: rgba(4, 126, 100, 0.1);
   --warn: #8a4b00;
   --warn-bg: rgba(162, 87, 0, 0.09);
   --danger: #b42318;
   --danger-bg: rgba(180, 35, 24, 0.08);
+  --selected-bg: rgba(4, 126, 100, 0.08);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0c0e12;
     --panel: #14171d;
-    --panel-alt: #1c2028;
+    --panel-alt: #1d212a;
     --text: #f0f2f6;
-    --muted: #a1a9b7;
-    --dim: #858e9b;
-    --border: rgba(255, 255, 255, 0.1);
+    --muted: #a6afbd;
+    --dim: #8c95a3;
+    --border: rgba(255, 255, 255, 0.11);
+    --border-strong: rgba(255, 255, 255, 0.22);
     --grid: rgba(255, 255, 255, 0.07);
     --accent: #64edc1;
+    --accent-hover: #7ff2cd;
     --accent-ink: #03241b;
     --accent-tint: rgba(100, 237, 193, 0.12);
     --warn: #ffbe73;
-    --warn-bg: rgba(255, 190, 115, 0.1);
+    --warn-bg: rgba(255, 190, 115, 0.11);
     --danger: #fca5a5;
     --danger-bg: rgba(248, 113, 113, 0.12);
+    --selected-bg: rgba(100, 237, 193, 0.09);
   }
 }
 
@@ -49,6 +56,10 @@ body,
   min-height: 100%;
 }
 
+html {
+  background-color: var(--bg);
+}
+
 body {
   margin: 0;
   background-color: var(--bg);
@@ -57,6 +68,12 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  caret-color: var(--accent);
+}
+
+::selection {
+  background-color: var(--accent-tint);
+  color: var(--text);
 }
 
 .font-mono-num {
@@ -68,9 +85,124 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.wg-control {
+  transition:
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+  touch-action: manipulation;
+}
+
+.wg-btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.wg-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.wg-btn-secondary {
+  background-color: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.wg-btn-secondary:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.wg-seg-btn[aria-selected="true"],
+.wg-seg-btn[aria-checked="true"] {
+  background-color: var(--panel);
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.wg-seg-btn[aria-selected="false"],
+.wg-seg-btn[aria-checked="false"] {
+  color: var(--muted);
+  border-color: transparent;
+}
+
+.wg-seg-btn:hover:not(:disabled):not([aria-selected="true"]):not([aria-checked="true"]) {
+  color: var(--text);
+}
+
+.wg-row-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wg-row-selected {
+  background-color: var(--selected-bg);
+}
+
+select option {
+  background-color: var(--panel);
+  color: var(--text);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 50;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 12px;
+  top: 8px;
+}
+
+.wg-progress-track {
+  position: relative;
+  height: 3px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--panel-alt);
+}
+
+.wg-progress-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34%;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  animation: wg-indeterminate 1.4s var(--ease-out) infinite;
+}
+
+@keyframes wg-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+dialog {
+  overscroll-behavior: contain;
 }
 
 dialog::backdrop {
@@ -78,6 +210,13 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .wg-progress-bar {
+    width: 100%;
+    opacity: 0.65;
+    animation: none;
+    transform: none;
+  }
+
   *,
   *::before,
   *::after {
