@@ -1221,23 +1221,33 @@ mod tests {
             gate.clone(),
             clock.clone(),
             Arc::new(move |p| {
-                if p.ends_with("a") {
+                if p == ra.path {
                     Ok(ra.clone())
-                } else {
+                } else if p == rb.path {
                     Ok(rb.clone())
+                } else {
+                    Err(CoreError::FolderUnreadable)
                 }
             }),
             Arc::new(move |r, _, _cancel| {
                 if block_flag.swap(false, Ordering::SeqCst) {
                     entered_tx.send(r.label.clone()).unwrap();
-                    rel_clone.lock().unwrap().recv().unwrap();
+                    rel_clone
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .expect("timed out waiting for folder release signal");
                 }
                 Ok(measurement(55_000, clock_m.wall_ms()))
             }),
             Arc::new(move |_| {
                 if block_vol_p.swap(false, Ordering::SeqCst) {
                     vol_entered_tx.send(()).unwrap();
-                    vol_rel_p.lock().unwrap().recv().unwrap();
+                    vol_rel_p
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .expect("timed out waiting for volume release signal");
                 }
                 Some(VolumeSpaceReading {
                     available_bytes: 49_000_000,
@@ -1297,7 +1307,9 @@ mod tests {
         block_next.store(true, Ordering::SeqCst);
         let hc_w1 = Arc::clone(&hc);
         let t1 = thread::spawn(move || hc_w1.run_one_due_step());
-        let _ = entered_rx.recv().unwrap();
+        let _ = entered_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("timed out waiting for scan entry");
         hc.stop_monitoring(&scope_a).unwrap();
         release_tx.send(()).unwrap();
         assert!(t1.join().unwrap());
@@ -1327,7 +1339,9 @@ mod tests {
         block_next.store(true, Ordering::SeqCst);
         let hc_w2 = Arc::clone(&hc);
         let t2 = thread::spawn(move || hc_w2.run_one_due_step());
-        let _ = entered_rx.recv().unwrap();
+        let _ = entered_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("timed out waiting for scan entry");
         hc.delete_automatic_history(&scope_a).unwrap();
         release_tx.send(()).unwrap();
         assert!(t2.join().unwrap());
@@ -1364,7 +1378,9 @@ mod tests {
         block_vol.store(true, Ordering::SeqCst);
         let hc_wv = Arc::clone(&hc);
         let tv = thread::spawn(move || hc_wv.run_one_due_step());
-        vol_entered_rx.recv().unwrap();
+        vol_entered_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("timed out waiting for volume probe entry");
         hc.stop_monitoring(&scope_a).unwrap();
         vol_release_tx.send(()).unwrap();
         assert!(tv.join().unwrap());
@@ -1418,7 +1434,9 @@ mod tests {
         block_next.store(true, Ordering::SeqCst);
         let hc_w5 = Arc::clone(&hc);
         let t5 = thread::spawn(move || hc_w5.run_one_due_step());
-        let _ = entered_rx.recv().unwrap();
+        let _ = entered_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("timed out waiting for scan entry");
         store.forget_scope(&scope_b).unwrap();
         hc.forget_scope(&scope_b).unwrap();
         release_tx.send(()).unwrap();
