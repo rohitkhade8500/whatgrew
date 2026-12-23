@@ -12,10 +12,8 @@ mod ffi {
     use std::time::Instant;
 
     use crate::activity::{
-        classify_storage_category, folder_display_label, normalize_relative_path,
-        unix_timespec_to_ms, ActivityAggregator, ActivityBudget, ActivityEntryKind,
-        ActivityObservation, ActivityProgress, ActivityResult, ActivityRootInfo,
-        ActivityStopReason, ActivityWindow, KnownAppAnchors, ProgressThrottle, RevealCandidate,
+        folder_display_label, unix_timespec_to_ms, ActivityBudget, ActivityProgress,
+        ActivityResult, ActivityRootInfo, ActivityWindow, KnownAppAnchors, RevealCandidate,
     };
     use crate::error::CoreError;
     use crate::folder::{
@@ -488,14 +486,8 @@ mod ffi {
             blocks: Some(st.st_blocks as i64),
             mount_id: None,
             bsd_flags: st.st_flags,
-            birth_ms: unix_timespec_to_ms(
-                st.st_birthtimespec.tv_sec as i64,
-                st.st_birthtimespec.tv_nsec as i64,
-            ),
-            modified_ms: unix_timespec_to_ms(
-                st.st_mtimespec.tv_sec as i64,
-                st.st_mtimespec.tv_nsec as i64,
-            ),
+            birth_ms: unix_timespec_to_ms(st.st_birthtime, st.st_birthtime_nsec),
+            modified_ms: unix_timespec_to_ms(st.st_mtime, st.st_mtime_nsec),
         })
     }
 
@@ -623,14 +615,8 @@ mod ffi {
             blocks: Some(st.st_blocks as i64),
             mount_id: None,
             bsd_flags: st.st_flags,
-            birth_ms: unix_timespec_to_ms(
-                st.st_birthtimespec.tv_sec as i64,
-                st.st_birthtimespec.tv_nsec as i64,
-            ),
-            modified_ms: unix_timespec_to_ms(
-                st.st_mtimespec.tv_sec as i64,
-                st.st_mtimespec.tv_nsec as i64,
-            ),
+            birth_ms: unix_timespec_to_ms(st.st_birthtime, st.st_birthtime_nsec),
+            modified_ms: unix_timespec_to_ms(st.st_mtime, st.st_mtime_nsec),
         };
         Ok((volume_id, snap))
     }
