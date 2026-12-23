@@ -261,6 +261,75 @@ jobs:
         working-directory: desktop
         run: npm run tauri build -- --no-bundle --ci
 
+  macos-intel-diagnostic:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Record runner architecture and Rust host target
+        run: |
+          echo "RUNNER_OS=${{ runner.os }}"
+          echo "RUNNER_ARCH=${{ runner.arch }}"
+          echo "UNAME_M=$(uname -m)"
+          sw_vers
+          rustc -vV
+
+      - name: Check core formatting
+        run: cargo fmt --manifest-path core/Cargo.toml --check
+
+      - name: Lint core
+        run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test core (includes native macOS adapter tests)
+        run: cargo test --locked --manifest-path core/Cargo.toml -- --nocapture
+
+      - name: Build whatgrew CLI
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin whatgrew
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check src-tauri formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: Lint src-tauri
+        run: cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test src-tauri
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Run Node unit tests
+        run: node --test desktop/test/session.test.mjs desktop/test/format.test.mjs tools/test/live-checks.test.mjs tools/test/verify-packages.test.mjs
+
+      - name: Run QA acceptance suite
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node --test qa/acceptance/replay.test.mjs
+
+      - name: Run check-core replay integration check
+        env:
+          WHATGREW_BIN: ${{ github.workspace }}/core/target/debug/whatgrew
+        run: node tools/check-core.mjs
+
+      - name: Build desktop app (no bundle)
+        working-directory: desktop
+        run: npm run tauri build -- --no-bundle --ci
+
   website:
     runs-on: ubuntu-latest
     steps:
