@@ -43,6 +43,7 @@ struct PersistedLocationsFile {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocationStoreError {
+    #[cfg(windows)]
     ProtectFailed,
     ReadFailed,
     WriteFailed,
@@ -53,6 +54,7 @@ pub enum LocationStoreError {
 impl LocationStoreError {
     pub const fn message(self) -> &'static str {
         match self {
+            #[cfg(windows)]
             Self::ProtectFailed => {
                 "Could not protect the remembered folder reference on this system."
             }
@@ -72,9 +74,13 @@ impl LocationStoreError {
 pub trait LocationFs: Send + Sync {
     fn is_symlink(&self, path: &Path) -> io::Result<bool>;
     fn exists(&self, path: &Path) -> bool;
+    #[cfg(windows)]
     fn read_to_string(&self, path: &Path) -> io::Result<String>;
+    #[cfg(windows)]
     fn create_dir_all(&self, dir: &Path) -> io::Result<()>;
+    #[cfg(windows)]
     fn write_bytes_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+    #[cfg(windows)]
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
     fn remove_file(&self, path: &Path) -> io::Result<()>;
 }
@@ -94,14 +100,17 @@ impl LocationFs for RealLocationFs {
         fs::symlink_metadata(path).is_ok()
     }
 
+    #[cfg(windows)]
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         fs::read_to_string(path)
     }
 
+    #[cfg(windows)]
     fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
         fs::create_dir_all(dir)
     }
 
+    #[cfg(windows)]
     fn write_bytes_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         use std::io::Write;
         let mut file = fs::File::create(path)?;
@@ -109,6 +118,7 @@ impl LocationFs for RealLocationFs {
         file.sync_all()
     }
 
+    #[cfg(windows)]
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
     }
@@ -308,7 +318,7 @@ impl LocationStore {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub fn with_fs(file_path: PathBuf, fs_ops: Arc<dyn LocationFs>) -> Self {
         Self {
             file_path,
@@ -632,11 +642,13 @@ impl LocationStore {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
 
+    #[cfg(windows)]
     struct FaultyFs {
         inner: RealLocationFs,
         fail_write: AtomicBool,
@@ -645,6 +657,7 @@ mod tests {
         remove_err_kind: Mutex<io::ErrorKind>,
     }
 
+    #[cfg(windows)]
     impl FaultyFs {
         fn new() -> Arc<Self> {
             Arc::new(Self {
@@ -657,6 +670,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     impl LocationFs for FaultyFs {
         fn is_symlink(&self, path: &Path) -> io::Result<bool> {
             self.inner.is_symlink(path)
