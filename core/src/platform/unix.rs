@@ -11,6 +11,10 @@ mod ffi {
     use std::sync::Arc;
     use std::time::Instant;
 
+    use crate::activity::{
+        folder_display_label, unix_timespec_to_ms, ActivityBudget, ActivityProgress,
+        ActivityResult, ActivityRootInfo, ActivityWindow, KnownAppAnchors, RevealCandidate,
+    };
     use crate::error::CoreError;
     use crate::folder::{
         validate_watched_folders, BatchFolderScanner, ScanBatchOutcome, ScanBudget,
@@ -349,7 +353,7 @@ mod ffi {
         flags: libc::c_int,
     ) -> Option<UnixStatSnapshot> {
         let mut stx: libc::statx = unsafe { mem::zeroed() };
-        let mask = libc::STATX_MNT_ID | libc::STATX_BASIC_STATS;
+        let mask = libc::STATX_MNT_ID | libc::STATX_BASIC_STATS | libc::STATX_BTIME;
         // SAFETY: `name` is NUL-terminated and `stx` is valid writable storage.
         let rc = unsafe { libc::statx(dir_fd, name.as_ptr(), flags, mask, &mut stx) };
         if rc != 0 {
@@ -374,6 +378,17 @@ mod ffi {
         } else {
             None
         };
+        // Never fall back to `stx_ctime`; use real `STATX_BTIME` and `STATX_MTIME` only.
+        let birth_ms = if (stx.stx_mask & libc::STATX_BTIME) != 0 {
+            unix_timespec_to_ms(stx.stx_btime.tv_sec, i64::from(stx.stx_btime.tv_nsec))
+        } else {
+            None
+        };
+        let modified_ms = if (stx.stx_mask & libc::STATX_MTIME) != 0 {
+            unix_timespec_to_ms(stx.stx_mtime.tv_sec, i64::from(stx.stx_mtime.tv_nsec))
+        } else {
+            None
+        };
         Some(UnixStatSnapshot {
             dev,
             ino: stx.stx_ino,
@@ -382,6 +397,8 @@ mod ffi {
             blocks,
             mount_id,
             bsd_flags: 0,
+            birth_ms,
+            modified_ms,
         })
     }
 
@@ -469,6 +486,8 @@ mod ffi {
             blocks: Some(st.st_blocks as i64),
             mount_id: None,
             bsd_flags: st.st_flags,
+            birth_ms: unix_timespec_to_ms(st.st_birthtime, st.st_birthtime_nsec),
+            modified_ms: unix_timespec_to_ms(st.st_mtime, st.st_mtime_nsec),
         })
     }
 
@@ -596,6 +615,8 @@ mod ffi {
             blocks: Some(st.st_blocks as i64),
             mount_id: None,
             bsd_flags: st.st_flags,
+            birth_ms: unix_timespec_to_ms(st.st_birthtime, st.st_birthtime_nsec),
+            modified_ms: unix_timespec_to_ms(st.st_mtime, st.st_mtime_nsec),
         };
         Ok((volume_id, snap))
     }
@@ -1011,6 +1032,242 @@ mod ffi {
         )
     }
 
+    pub fn probe_activity_root(path: &Path) -> Result<ActivityRootInfo, CoreError> {
+        let target = RecordingTarget::parse_unix_path(path.as_os_str())?;
+        let expected_vol = probe_volume_target(&target)?;
+        #[cfg(target_os = "macos")]
+        if is_dataless_lstat(path).map_err(|_| CoreError::FolderUnreadable)? {
+            return Err(CoreError::FolderUnreadable);
+        }
+        let fd = open_abs_dir_no_follow_ancestors(path).map_err(|_| CoreError::FolderUnreadable)?;
+        let (vol_id, snap) =
+            probe_fd_identity(&fd, path).map_err(|_| CoreError::UnsupportedFilesystem)?;
+        if vol_id != expected_vol {
+            return Err(CoreError::VolumeChanged);
+        }
+        #[cfg(target_os = "macos")]
+        if (snap.bsd_flags & SF_DATALESS) != 0 {
+            return Err(CoreError::FolderUnreadable);
+        }
+        Ok(ActivityRootInfo {
+            label: folder_display_label(path),
+            scope_description: "Local volume folder",
+            path: path.to_path_buf(),
+            volume_id: vol_id,
+            root_identity: crate::folder::FileIdentity::new(snap.dev, snap.ino as u128),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn investigate_folder(
+        root: &ActivityRootInfo,
+        window: ActivityWindow,
+        limit: usize,
+        budget: ActivityBudget,
+        anchors: &KnownAppAnchors,
+        scan_id: u64,
+        cancel: &dyn Cancellation,
+        on_progress: &mut dyn FnMut(ActivityProgress),
+    ) -> Result<ActivityResult, CoreError> {
+        let mut ops = NativeUnixScannerOps {
+            target_path: root.path.clone(),
+            expected_volume_id: root.volume_id.clone(),
+        };
+        crate::platform::unix_folder_logic::investigate_unix_with_ops(
+            &mut ops,
+            root,
+            window,
+            limit,
+            budget,
+            anchors,
+            scan_id,
+            cancel,
+            on_progress,
+        )
+    }
+
+    fn is_safe_single_basename_unix(name: &OsStr) -> bool {
+        let bytes = name.as_bytes();
+        !bytes.is_empty()
+            && bytes != b"."
+            && bytes != b".."
+            && !bytes.contains(&b'/')
+            && !bytes.contains(&0)
+    }
+
+    pub fn reveal_verified_path(
+        root: &ActivityRootInfo,
+        candidate: &RevealCandidate,
+    ) -> Result<(), CoreError> {
+        if !cfg!(target_os = "macos") {
+            return Err(CoreError::RevealUnavailable);
+        }
+        if !is_safe_single_basename_unix(&candidate.file_name) {
+            return Err(CoreError::RevealTargetChanged);
+        }
+        let mut current = open_abs_dir_no_follow_ancestors(&root.path)
+            .map_err(|_| CoreError::RevealTargetChanged)?;
+        let (root_vol, root_snap) =
+            probe_fd_identity(&current, &root.path).map_err(|_| CoreError::RevealTargetChanged)?;
+        if root_vol != root.volume_id
+            || crate::folder::FileIdentity::new(root_snap.dev, root_snap.ino as u128)
+                != root.root_identity
+        {
+            return Err(CoreError::RevealTargetChanged);
+        }
+
+        let mut cur_path = root.path.clone();
+        let mut idx = 0usize;
+        for comp in candidate.rel_parent.components() {
+            let Component::Normal(seg) = comp else {
+                return Err(CoreError::RevealTargetChanged);
+            };
+            if !is_safe_single_basename_unix(seg) {
+                return Err(CoreError::RevealTargetChanged);
+            }
+            let c_seg = CString::new(seg.as_bytes()).map_err(|_| CoreError::RevealTargetChanged)?;
+            #[cfg(target_os = "macos")]
+            if is_dataless_at(current.raw(), &c_seg).map_err(|_| CoreError::RevealTargetChanged)? {
+                return Err(CoreError::RevealTargetChanged);
+            }
+            let next = open_dir_at_no_follow(current.raw(), &c_seg)
+                .map_err(|_| CoreError::RevealTargetChanged)?;
+            cur_path.push(seg);
+            let (sub_vol, sub_snap) =
+                probe_fd_identity(&next, &cur_path).map_err(|_| CoreError::RevealTargetChanged)?;
+            let Some(&expected_dir_id) = candidate.parent_chain.get(idx) else {
+                return Err(CoreError::RevealTargetChanged);
+            };
+            if sub_vol != root.volume_id
+                || sub_snap.dev != root_snap.dev
+                || crate::folder::FileIdentity::new(sub_snap.dev, sub_snap.ino as u128)
+                    != expected_dir_id
+            {
+                return Err(CoreError::RevealTargetChanged);
+            }
+            current = next;
+            idx += 1;
+        }
+        if idx != candidate.parent_chain.len() {
+            return Err(CoreError::RevealTargetChanged);
+        }
+
+        let c_file = CString::new(candidate.file_name.as_bytes())
+            .map_err(|_| CoreError::RevealTargetChanged)?;
+        let Some(snap) = stat_entry_snapshot(current.raw(), &c_file) else {
+            return Err(CoreError::RevealTargetChanged);
+        };
+        if snap.file_type != UnixFileType::Regular
+            || snap.dev != root_snap.dev
+            || crate::folder::FileIdentity::new(snap.dev, snap.ino as u128)
+                != candidate.file_identity
+        {
+            return Err(CoreError::RevealTargetChanged);
+        }
+        #[cfg(target_os = "macos")]
+        if (snap.bsd_flags & SF_DATALESS) != 0 {
+            return Err(CoreError::RevealTargetChanged);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let full_target = cur_path.join(&candidate.file_name);
+            if !full_target.starts_with(&root.path) {
+                return Err(CoreError::RevealTargetChanged);
+            }
+            let status = std::process::Command::new("/usr/bin/open")
+                .arg("-R")
+                .arg(&full_target)
+                .status()
+                .map_err(|_| CoreError::RevealUnavailable)?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(CoreError::RevealUnavailable)
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(CoreError::RevealUnavailable)
+        }
+    }
+
+    pub fn probe_volume_space(
+        root: &ActivityRootInfo,
+    ) -> Option<crate::snapshot::VolumeSpaceReading> {
+        let fd = open_dir_no_follow(&root.path).ok()?;
+        let (vol_id, _snap) = probe_fd_identity(&fd, &root.path).ok()?;
+        if vol_id != root.volume_id {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut vfs: libc::statvfs = unsafe { mem::zeroed() };
+            // SAFETY: `fd.raw()` is open and `vfs` is valid writable storage.
+            if unsafe { libc::fstatvfs(fd.raw(), &mut vfs) } != 0 {
+                return None;
+            }
+            #[allow(clippy::unnecessary_cast)]
+            let avail = checked_statvfs_bytes(vfs.f_bavail as u64, vfs.f_frsize as u64)?;
+            #[allow(clippy::unnecessary_cast)]
+            let total = checked_statvfs_bytes(vfs.f_blocks as u64, vfs.f_frsize as u64)?;
+            if avail > total {
+                return None;
+            }
+            Some(crate::snapshot::VolumeSpaceReading {
+                available_bytes: avail,
+                total_bytes: total,
+            })
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut sfs: libc::statfs = unsafe { mem::zeroed() };
+            // SAFETY: `fd.raw()` is open and `sfs` is valid writable storage.
+            if unsafe { libc::fstatfs(fd.raw(), &mut sfs) } != 0 {
+                return None;
+            }
+            let avail = checked_statfs_bytes(sfs.f_bavail, u64::from(sfs.f_bsize))?;
+            let total = checked_statfs_bytes(sfs.f_blocks, u64::from(sfs.f_bsize))?;
+            if avail > total {
+                return None;
+            }
+            Some(crate::snapshot::VolumeSpaceReading {
+                available_bytes: avail,
+                total_bytes: total,
+            })
+        }
+    }
+
+    pub fn measure_folder_snapshot(
+        root: &ActivityRootInfo,
+        budget: ScanBudget,
+        cancel: &dyn Cancellation,
+        on_progress: &mut dyn FnMut(crate::snapshot::SnapshotProgress),
+    ) -> Result<crate::snapshot::SnapshotMeasurement, CoreError> {
+        let mut ops = NativeUnixScannerOps {
+            target_path: root.path.clone(),
+            expected_volume_id: root.volume_id.clone(),
+        };
+        let clock_ms = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|d| i64::try_from(d.as_millis()).ok())
+                .unwrap_or(0)
+        };
+        let mut measurement = crate::platform::unix_folder_logic::scan_unix_snapshot_with_ops(
+            &mut ops,
+            root,
+            budget,
+            MAX_DEDUP_IDENTITIES,
+            MAX_SCAN_DEPTH,
+            cancel,
+            &clock_ms,
+            on_progress,
+        )?;
+        measurement.volume_space = probe_volume_space(root);
+        Ok(measurement)
+    }
+
     #[cfg(test)]
     mod tests {
         #[cfg(not(target_os = "linux"))]
@@ -1150,9 +1407,10 @@ mod ffi {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use self::ffi::{
-    drive_volume_id, list_fixed_drives, probe_volume_target, record_drive,
+    drive_volume_id, investigate_folder, list_fixed_drives, measure_folder_snapshot,
+    probe_activity_root, probe_volume_space, probe_volume_target, record_drive,
     record_drive_with_folders, record_drive_with_observer, record_drive_with_stop,
-    record_target_with_folders, record_target_with_folders_expecting, target_volume_id,
-    validate_folders_for_target, validate_folders_for_target_with_id, volume_id_for_path,
-    SignalCancelGuard,
+    record_target_with_folders, record_target_with_folders_expecting, reveal_verified_path,
+    target_volume_id, validate_folders_for_target, validate_folders_for_target_with_id,
+    volume_id_for_path, SignalCancelGuard,
 };

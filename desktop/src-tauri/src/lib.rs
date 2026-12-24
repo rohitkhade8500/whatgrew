@@ -1,25 +1,46 @@
 #![deny(unsafe_code)]
 
+mod activity_controller;
 mod controller;
+mod history_controller;
+mod history_scheduler;
+mod location_store;
+mod snapshot_compare;
+mod snapshot_controller;
+mod snapshot_store;
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use whatgrew::{
-    list_fixed_drives, probe_volume_target, record_target_with_folders_expecting, replay_bytes_any,
-    replay_file_any, serialize_session_document, serialize_session_input_document,
-    validate_folders_for_target_with_id, CoreError, RecordingTarget, ValidatedFolder, VolumeId,
-    MAX_FOLDERS,
+    list_fixed_drives, probe_activity_root, probe_volume_target,
+    record_target_with_folders_expecting, replay_bytes_any, replay_file_any, reveal_verified_path,
+    serialize_session_document, serialize_session_input_document,
+    validate_folders_for_target_with_id, ActivityBudget, CoreError, RecordingTarget,
+    ValidatedFolder, VolumeId, MAX_FOLDERS,
 };
 
+use crate::activity_controller::{
+    default_activity_limit, resolve_window_spec, ActiveWorkKind, ActivityController, ActivityEvent,
+    ActivityRevealStore, ActivityScopeOption, ActivityScopeStore, StartScanResponse, WindowSpec,
+    WorkGate,
+};
 use crate::controller::{ControllerEvent, RecordingController};
+use crate::history_controller::HistoryController;
+use crate::location_store::{persistent_protection_available, LocationStore};
+use crate::snapshot_compare::{SnapshotComparison, SnapshotRecord};
+use crate::snapshot_controller::{
+    BindScopeResult, PendingSnapshotFolder, SnapshotController, SnapshotEvent, SnapshotTargetSpec,
+};
+use crate::snapshot_store::{HistorySeriesPayload, SavedScopeSummary, SnapshotStore};
 
 const SHUTDOWN_CANCEL_TIMEOUT: Duration = Duration::from_secs(1);
+const DEMO_SESSION_JSON: &str = include_str!("../../../docs/demo/demo-session.json");
 
 #[derive(Clone, Debug, Serialize)]
 struct PlatformInfo {
@@ -136,8 +157,443 @@ struct WatchedFolderStore {
 
 struct AppState {
     controller: RecordingController,
+    activity: ActivityController,
+    snapshots: SnapshotController,
+    history: Arc<HistoryController>,
+    work_gate: WorkGate,
+    activity_scopes: Mutex<ActivityScopeStore>,
+    activity_reveals: Arc<Mutex<ActivityRevealStore>>,
     volumes: Mutex<VolumeTargetStore>,
     folders: Mutex<WatchedFolderStore>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct HistoryProtectionInfo {
+    mode: &'static str,
+    persistent: bool,
+}
+
+fn current_unix_ms() -> Result<i64, String> {
+    let dur = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "System clock is unavailable".to_string())?;
+    i64::try_from(dur.as_millis()).map_err(|_| "System clock is unavailable".to_string())
+}
+
+#[tauri::command]
+async fn pick_activity_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<ActivityScopeOption>, String> {
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|_| "Folder could not be read".to_string())?;
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|_| "Folder could not be read".to_string())?;
+    let root = tauri::async_runtime::spawn_blocking(move || probe_activity_root(&path))
+        .await
+        .map_err(|_| "Folder could not be read".to_string())?
+        .map_err(|err| err.message().to_string())?;
+
+    let mut store = state
+        .activity_scopes
+        .lock()
+        .map_err(|_| "Folder state is unavailable".to_string())?;
+    Ok(Some(store.set(root)))
+}
+
+#[tauri::command]
+fn clear_activity_scope(state: State<'_, AppState>) -> Result<(), String> {
+    state.activity.clear_results();
+    let mut store = state
+        .activity_scopes
+        .lock()
+        .map_err(|_| "Folder state is unavailable".to_string())?;
+    store.clear();
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_activity_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    scope_id: String,
+    window_spec: WindowSpec,
+    limit: Option<usize>,
+) -> Result<StartScanResponse, String> {
+    let root = state
+        .activity_scopes
+        .lock()
+        .map_err(|_| "Folder state is unavailable".to_string())?
+        .resolve(&scope_id)
+        .ok_or_else(|| "Selected folder is no longer available".to_string())?;
+    let now_ms = current_unix_ms()?;
+    let window = resolve_window_spec(&window_spec, now_ms).map_err(|e| e.message().to_string())?;
+    let row_limit = limit.unwrap_or_else(default_activity_limit);
+    // Interactive investigation always preempts background automatic history.
+    state
+        .history
+        .preempt_for_user_work(Duration::from_millis(500));
+
+    state
+        .activity
+        .start(
+            request_id,
+            root,
+            window,
+            row_limit,
+            ActivityBudget::default(),
+            move |event| match event {
+                ActivityEvent::Progress(payload) => {
+                    let _ = app.emit("activity-progress", payload);
+                }
+                ActivityEvent::Finished(payload) => {
+                    let _ = app.emit("activity-finished", payload);
+                }
+                ActivityEvent::Failed {
+                    request_id,
+                    job_id,
+                    message,
+                } => {
+                    let _ = app.emit(
+                        "activity-failed",
+                        serde_json::json!({
+                            "request_id": request_id,
+                            "job_id": job_id,
+                            "message": message,
+                        }),
+                    );
+                }
+                ActivityEvent::Cancelled { request_id, job_id } => {
+                    let _ = app.emit(
+                        "activity-cancelled",
+                        serde_json::json!({
+                            "request_id": request_id,
+                            "job_id": job_id,
+                        }),
+                    );
+                }
+            },
+        )
+        .map_err(|msg| msg.to_string())
+}
+
+#[tauri::command]
+fn cancel_activity_scan(state: State<'_, AppState>, request_id: Option<String>) {
+    let _ = state.activity.cancel_request(request_id.as_deref());
+}
+
+#[tauri::command]
+fn clear_activity_results(state: State<'_, AppState>) {
+    state.activity.clear_results();
+}
+
+#[tauri::command]
+async fn reveal_activity_entry(
+    state: State<'_, AppState>,
+    scan_id: u64,
+    token: String,
+) -> Result<(), String> {
+    let (root, candidate) = state
+        .activity_reveals
+        .lock()
+        .map_err(|_| "Item state is unavailable".to_string())?
+        .resolve(scan_id, &token)
+        .ok_or_else(|| CoreError::RevealTargetChanged.message().to_string())?;
+    tauri::async_runtime::spawn_blocking(move || reveal_verified_path(&root, &candidate))
+        .await
+        .map_err(|_| CoreError::RevealUnavailable.message().to_string())?
+        .map_err(|err| err.message().to_string())
+}
+
+#[tauri::command]
+fn list_snapshot_scopes(state: State<'_, AppState>) -> Result<Vec<SavedScopeSummary>, String> {
+    let mut scopes = state.snapshots.list_scopes()?;
+    for scope in &mut scopes {
+        scope.has_retained_location = state.history.has_retained_location(&scope.scope_id);
+        if scope.has_retained_location {
+            scope.needs_folder_selection = false;
+        }
+    }
+    Ok(scopes)
+}
+
+#[tauri::command]
+fn get_history_protection_info(state: State<'_, AppState>) -> HistoryProtectionInfo {
+    HistoryProtectionInfo {
+        mode: state.history.location_protection_mode(),
+        persistent: persistent_protection_available(),
+    }
+}
+
+#[tauri::command]
+async fn enable_automatic_history(
+    state: State<'_, AppState>,
+    scope_id: String,
+    retention_days: i64,
+    consented: bool,
+) -> Result<(), String> {
+    if !consented {
+        return Err("Explicit consent is required to enable automatic history.".to_string());
+    }
+    let path = state
+        .snapshots
+        .session_root_path(&scope_id)
+        .ok_or_else(|| "Select this folder again before enabling automatic history.".to_string())?;
+    state
+        .history
+        .enable_monitoring(&scope_id, path, retention_days, true)
+}
+
+#[tauri::command]
+fn set_history_paused(
+    state: State<'_, AppState>,
+    scope_id: String,
+    paused: bool,
+) -> Result<(), String> {
+    state.history.set_paused(&scope_id, paused)
+}
+
+#[tauri::command]
+fn set_history_retention(
+    state: State<'_, AppState>,
+    scope_id: String,
+    retention_days: i64,
+) -> Result<(), String> {
+    state.history.set_retention_days(&scope_id, retention_days)
+}
+
+#[tauri::command]
+fn check_history_now(state: State<'_, AppState>, scope_id: String) -> Result<(), String> {
+    state.history.check_now(&scope_id)
+}
+
+#[tauri::command]
+fn stop_automatic_history(state: State<'_, AppState>, scope_id: String) -> Result<(), String> {
+    state.history.stop_monitoring(&scope_id)
+}
+
+#[tauri::command]
+async fn delete_automatic_history(
+    state: State<'_, AppState>,
+    scope_id: String,
+) -> Result<(), String> {
+    state.history.delete_automatic_history(&scope_id)
+}
+
+#[tauri::command]
+fn query_scope_history(
+    state: State<'_, AppState>,
+    scope_id: String,
+    from_ms: i64,
+    until_ms: i64,
+) -> Result<HistorySeriesPayload, String> {
+    state
+        .snapshots
+        .store()
+        .query_history(&scope_id, from_ms, until_ms)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+async fn pick_snapshot_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<PendingSnapshotFolder>, String> {
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|_| "Folder could not be read".to_string())?;
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|_| "Folder could not be read".to_string())?;
+    let root = tauri::async_runtime::spawn_blocking(move || probe_activity_root(&path))
+        .await
+        .map_err(|_| "Folder could not be read".to_string())?
+        .map_err(|err| err.message().to_string())?;
+    state
+        .snapshots
+        .stage_pick(root)
+        .map(Some)
+        .map_err(|msg| msg.to_string())
+}
+
+#[tauri::command]
+fn seed_snapshot_from_activity(
+    state: State<'_, AppState>,
+    scope_id: String,
+) -> Result<PendingSnapshotFolder, String> {
+    let root = state
+        .activity_scopes
+        .lock()
+        .map_err(|_| "Folder state is unavailable".to_string())?
+        .resolve(&scope_id)
+        .ok_or_else(|| "Selected folder is no longer available".to_string())?;
+    state
+        .snapshots
+        .stage_pick(root)
+        .map_err(|msg| msg.to_string())
+}
+
+#[tauri::command]
+async fn bind_snapshot_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    scope_id: String,
+) -> Result<Option<BindScopeResult>, String> {
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|_| "Folder could not be read".to_string())?;
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|_| "Folder could not be read".to_string())?;
+    let root = tauri::async_runtime::spawn_blocking(move || probe_activity_root(&path))
+        .await
+        .map_err(|_| "Folder could not be read".to_string())?
+        .map_err(|err| err.message().to_string())?;
+    state
+        .snapshots
+        .bind_reselected_folder(&scope_id, root)
+        .map(Some)
+}
+
+#[tauri::command]
+async fn start_snapshot_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    target: SnapshotTargetSpec,
+) -> Result<StartScanResponse, String> {
+    // Manual snapshot always takes priority over background automatic history.
+    state
+        .history
+        .preempt_for_user_work(Duration::from_millis(500));
+    state
+        .snapshots
+        .start(
+            request_id,
+            target,
+            whatgrew::ScanBudget::default(),
+            move |event| match event {
+                SnapshotEvent::Progress(payload) => {
+                    let _ = app.emit("snapshot-progress", payload);
+                }
+                SnapshotEvent::Finished(payload) => {
+                    let _ = app.emit("snapshot-finished", payload);
+                }
+                SnapshotEvent::Failed {
+                    request_id,
+                    job_id,
+                    message,
+                } => {
+                    let _ = app.emit(
+                        "snapshot-failed",
+                        serde_json::json!({
+                            "request_id": request_id,
+                            "job_id": job_id,
+                            "message": message,
+                        }),
+                    );
+                }
+                SnapshotEvent::Cancelled { request_id, job_id } => {
+                    let _ = app.emit(
+                        "snapshot-cancelled",
+                        serde_json::json!({
+                            "request_id": request_id,
+                            "job_id": job_id,
+                        }),
+                    );
+                }
+            },
+        )
+        .map_err(|msg| msg.to_string())
+}
+
+#[tauri::command]
+fn cancel_snapshot_scan(state: State<'_, AppState>, request_id: Option<String>) {
+    let _ = state.snapshots.cancel_request(request_id.as_deref());
+}
+
+#[tauri::command]
+fn list_scope_snapshots(
+    state: State<'_, AppState>,
+    scope_id: String,
+) -> Result<Vec<SnapshotRecord>, String> {
+    state
+        .snapshots
+        .store()
+        .list_snapshots(&scope_id)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn compare_scope_snapshots(
+    state: State<'_, AppState>,
+    scope_id: String,
+    previous_id: Option<i64>,
+    current_id: Option<i64>,
+) -> Result<Option<SnapshotComparison>, String> {
+    state
+        .snapshots
+        .store()
+        .compare_scope(&scope_id, previous_id, current_id)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn get_location_cleanup_warning(state: State<'_, AppState>) -> Option<String> {
+    state.history.cleanup_warning()
+}
+
+#[tauri::command]
+fn retry_location_cleanup(state: State<'_, AppState>) -> Result<(), String> {
+    state.history.retry_location_cleanup()
+}
+
+#[tauri::command]
+async fn forget_snapshot_scope(state: State<'_, AppState>, scope_id: String) -> Result<(), String> {
+    // Delete authoritative SQLite scope FIRST so a failed file cleanup never keeps consent alive.
+    let db_res = state.snapshots.forget_scope(&scope_id);
+    let loc_res = state.history.forget_scope(&scope_id);
+    match (db_res, loc_res) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(e), Ok(())) => Err(e),
+        (Ok(()), Err(e)) => Err(e),
+        (Err(e1), Err(e2)) => Err(format!("{e1} {e2}")),
+    }
+}
+
+#[tauri::command]
+async fn delete_all_snapshot_history(state: State<'_, AppState>) -> Result<(), String> {
+    // Delete authoritative SQLite history FIRST, then surface any retained-location cleanup error.
+    let db_res = state.snapshots.delete_all_history();
+    let loc_res = state.history.clear_all();
+    match (db_res, loc_res) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(e), Ok(())) => Err(e),
+        (Ok(()), Err(e)) => Err(e),
+        (Err(e1), Err(e2)) => Err(format!("{e1} {e2}")),
+    }
+}
+
+#[tauri::command]
+fn open_sample_session() -> Result<String, String> {
+    let doc =
+        replay_bytes_any(DEMO_SESSION_JSON.as_bytes()).map_err(|err| err.message().to_string())?;
+    Ok(serialize_session_document(&doc))
 }
 
 #[tauri::command]
@@ -389,30 +845,42 @@ async fn start_recording(
     .map_err(|_| "Volume state is unavailable".to_string())?
     .map_err(|err| err.message().to_string())?;
 
-    let seconds_str = seconds.to_string();
+    // Interactive recording always takes priority over background automatic history.
     state
-        .controller
-        .start_target_expecting(
-            target,
-            expected_volume_id,
-            &seconds_str,
-            folder_paths,
-            move |event| match event {
-                ControllerEvent::Sample(payload) => {
-                    let _ = app.emit("recording-sample", payload);
-                }
-                ControllerEvent::ScanStatus(payload) => {
-                    let _ = app.emit("recording-scan-status", payload);
-                }
-                ControllerEvent::Finished(json) => {
-                    let _ = app.emit("recording-finished", json);
-                }
-                ControllerEvent::Failed(message) => {
-                    let _ = app.emit("recording-failed", message);
-                }
-            },
-        )
-        .map_err(|msg| msg.to_string())
+        .history
+        .preempt_for_user_work(Duration::from_millis(500));
+    if !state.work_gate.try_acquire(ActiveWorkKind::Recording) {
+        return Err(CoreError::ActivityBusy.message().to_string());
+    }
+    let work_gate = state.work_gate.clone();
+    let seconds_str = seconds.to_string();
+    let started = state.controller.start_target_expecting(
+        target,
+        expected_volume_id,
+        &seconds_str,
+        folder_paths,
+        move |event| match event {
+            ControllerEvent::Sample(payload) => {
+                let _ = app.emit("recording-sample", payload);
+            }
+            ControllerEvent::ScanStatus(payload) => {
+                let _ = app.emit("recording-scan-status", payload);
+            }
+            ControllerEvent::Finished(json) => {
+                work_gate.release_if(ActiveWorkKind::Recording);
+                let _ = app.emit("recording-finished", json);
+            }
+            ControllerEvent::Failed(message) => {
+                work_gate.release_if(ActiveWorkKind::Recording);
+                let _ = app.emit("recording-failed", message);
+            }
+        },
+    );
+    if let Err(msg) = started {
+        state.work_gate.release_if(ActiveWorkKind::Recording);
+        return Err(msg.to_string());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -423,6 +891,7 @@ fn stop_recording(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 fn cancel_recording(state: State<'_, AppState>) {
     let _ = state.controller.cancel();
+    state.work_gate.release_if(ActiveWorkKind::Recording);
 }
 
 #[tauri::command]
@@ -478,20 +947,55 @@ async fn save_session(app: AppHandle, json: String) -> Result<bool, String> {
 }
 
 pub fn run() {
-    let recorder = Arc::new(record_target_with_folders_expecting);
-    let state = AppState {
-        controller: RecordingController::new(recorder),
-        volumes: Mutex::new(VolumeTargetStore::default()),
-        folders: Mutex::new(WatchedFolderStore::default()),
-    };
-
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(state)
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let db_path = data_dir.join("snapshots.sqlite");
+            let loc_path = data_dir.join("monitored-locations.json");
+            let recorder = Arc::new(record_target_with_folders_expecting);
+            let work_gate = WorkGate::default();
+            let activity_reveals = Arc::new(Mutex::new(ActivityRevealStore::default()));
+            // Lazy stores: do NOT create app data dir, SQLite file, or locations file without consent.
+            let snapshot_store = Arc::new(SnapshotStore::new(db_path));
+            let location_store = Arc::new(LocationStore::new(loc_path));
+            let history = HistoryController::production(
+                Arc::clone(&snapshot_store),
+                location_store,
+                work_gate.clone(),
+            );
+            let app_handle = app.handle().clone();
+            history.set_event_sink(Arc::new(move |scope_id| {
+                let _ = app_handle.emit(
+                    "history-updated",
+                    serde_json::json!({ "scope_id": scope_id }),
+                );
+            }));
+            let _ = history.initialize_from_store();
+            let state = AppState {
+                controller: RecordingController::new(recorder),
+                activity: ActivityController::production(
+                    work_gate.clone(),
+                    Arc::clone(&activity_reveals),
+                ),
+                snapshots: SnapshotController::production(work_gate.clone(), snapshot_store),
+                history,
+                work_gate,
+                activity_scopes: Mutex::new(ActivityScopeStore::default()),
+                activity_reveals,
+                volumes: Mutex::new(VolumeTargetStore::default()),
+                folders: Mutex::new(WatchedFolderStore::default()),
+            };
+            app.manage(state);
+            Ok(())
+        })
         .on_window_event(|window, event| {
             // Handle only `CloseRequested` (not `Destroyed`) so a hung probe never blocks twice (M2-2).
             if matches!(event, WindowEvent::CloseRequested { .. }) {
                 if let Some(state) = window.try_state::<AppState>() {
+                    state.history.shutdown(SHUTDOWN_CANCEL_TIMEOUT);
+                    state.snapshots.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
+                    state.activity.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
                     state.controller.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
                 }
             }
@@ -508,6 +1012,33 @@ pub fn run() {
             cancel_recording,
             open_session,
             save_session,
+            pick_activity_folder,
+            clear_activity_scope,
+            start_activity_scan,
+            cancel_activity_scan,
+            clear_activity_results,
+            reveal_activity_entry,
+            open_sample_session,
+            list_snapshot_scopes,
+            pick_snapshot_folder,
+            seed_snapshot_from_activity,
+            bind_snapshot_folder,
+            start_snapshot_scan,
+            cancel_snapshot_scan,
+            list_scope_snapshots,
+            compare_scope_snapshots,
+            forget_snapshot_scope,
+            delete_all_snapshot_history,
+            get_history_protection_info,
+            enable_automatic_history,
+            set_history_paused,
+            set_history_retention,
+            check_history_now,
+            stop_automatic_history,
+            delete_automatic_history,
+            query_scope_history,
+            get_location_cleanup_warning,
+            retry_location_cleanup,
         ])
         .build(tauri::generate_context!());
 
@@ -519,6 +1050,9 @@ pub fn run() {
     app.run(|app_handle, event| {
         if matches!(event, RunEvent::ExitRequested { .. }) {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                state.history.shutdown(SHUTDOWN_CANCEL_TIMEOUT);
+                state.snapshots.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
+                state.activity.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
                 state.controller.cancel_and_wait(SHUTDOWN_CANCEL_TIMEOUT);
             }
         }

@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use crate::activity::{
+    ActivityBudget, ActivityProgress, ActivityResult, ActivityRootInfo, ActivityWindow,
+    KnownAppAnchors, RevealCandidate,
+};
 use crate::error::CoreError;
 use crate::folder::ScanStatusObserver;
 use crate::model::{DriveLetter, RecordingTarget, SessionDocument, SessionResult, VolumeId};
@@ -169,4 +173,42 @@ pub fn record_target_with_folders(
         observer,
     )?;
     Ok(SessionDocument::V1(v1))
+}
+
+pub fn probe_activity_root(_path: &Path) -> Result<ActivityRootInfo, CoreError> {
+    Err(CoreError::UnsupportedPlatform)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn investigate_folder(
+    _root: &ActivityRootInfo,
+    _window: ActivityWindow,
+    _limit: usize,
+    _budget: ActivityBudget,
+    _anchors: &KnownAppAnchors,
+    _scan_id: u64,
+    _cancel: &dyn Cancellation,
+    _on_progress: &mut dyn FnMut(ActivityProgress),
+) -> Result<ActivityResult, CoreError> {
+    Err(CoreError::UnsupportedPlatform)
+}
+
+pub fn reveal_verified_path(
+    _root: &ActivityRootInfo,
+    _candidate: &RevealCandidate,
+) -> Result<(), CoreError> {
+    Err(CoreError::RevealUnavailable)
+}
+
+pub fn probe_volume_space(_root: &ActivityRootInfo) -> Option<crate::snapshot::VolumeSpaceReading> {
+    None
+}
+
+pub fn measure_folder_snapshot(
+    _root: &ActivityRootInfo,
+    _budget: crate::folder::ScanBudget,
+    _cancel: &dyn Cancellation,
+    _on_progress: &mut dyn FnMut(crate::snapshot::SnapshotProgress),
+) -> Result<crate::snapshot::SnapshotMeasurement, CoreError> {
+    Err(CoreError::UnsupportedPlatform)
 }

@@ -296,6 +296,8 @@ pub(super) fn evaluate_linux_statx_probe(
                 blocks: f.blocks,
                 mount_id: Some(f_mnt),
                 bsd_flags: 0,
+                birth_ms: None,
+                modified_ms: None,
             };
             LinuxStatxDecision::Verified(volume_id, snap)
         }
@@ -342,6 +344,8 @@ pub(super) fn verify_linux_fallback_identity(
         blocks: fs.blocks,
         mount_id: Some(fd_mnt),
         bsd_flags: 0,
+        birth_ms: None,
+        modified_ms: None,
     };
     Ok((volume_id, snap))
 }

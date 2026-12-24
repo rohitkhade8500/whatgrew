@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "xcode-derived-data",
+      "display_name": "Xcode DerivedData",
+      "category": "development",
+      "platforms": ["macos"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "home",
+        "components": ["Library", "Developer", "Xcode", "DerivedData"]
+      },
+      "explanation": "Often contains Xcode build outputs and index files.",
+      "positive_examples": [
+        { "platform": "macos", "path": "/Users/alex/Library/Developer/Xcode/DerivedData/App/Build.data" }
+      ],
+      "negative_examples": [
+        { "platform": "macos", "path": "/Users/alex/Projects/DerivedData/Build.data" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\Library\\Developer\\Xcode\\DerivedData\\App\\Build.data" }
+      ]
+    },
+    {
+      "id": "ollama-models",
+      "display_name": "Ollama models",
+      "category": "local-ai",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "ollama_models_or_home",
+        "components": [".ollama", "models"]
+      },
+      "explanation": "Often contains downloaded local model weights.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.ollama/models/blobs/sha256-sample" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\.ollama\\models\\blobs\\sha256-sample" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/projects/ollama/models/weights.bin" },
+        { "platform": "linux", "path": "/home/alex/models/local.bin" }
+      ]
+    },
+    {
+      "id": "huggingface-cache",
+      "display_name": "Hugging Face cache",
+      "category": "local-ai",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "xdg_or_home_cache",
+        "components": [".cache", "huggingface"],
+        "alt_components": ["huggingface"]
+      },
+      "explanation": "Often contains downloaded models and datasets.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.cache/huggingface/hub/models--demo/blob" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\.cache\\huggingface\\hub\\models--demo\\blob" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/huggingface/notes.txt" },
+        { "platform": "linux", "path": "/home/alex/cache/huggingface/data.bin" }
+      ]
+    },
+    {
+      "id": "lm-studio-models",
+      "display_name": "LM Studio models",
+      "category": "local-ai",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "home",
+        "components": [".lmstudio", "models"]
+      },
+      "explanation": "Often contains downloaded local language model files.",
+      "positive_examples": [
+        { "platform": "macos", "path": "/Users/alex/.lmstudio/models/demo/model.bin" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\.lmstudio\\models\\demo\\model.bin" }
+      ],
+      "negative_examples": [
+        { "platform": "macos", "path": "/Users/alex/Downloads/lmstudio/models/file.bin" },
+        { "platform": "linux", "path": "/home/alex/models/demo.bin" }
+      ]
+    },
+    {
+      "id": "cargo-registry",
+      "display_name": "Cargo registry cache",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "cargo_or_home",
+        "components": [".cargo", "registry"],
+        "alt_components": ["registry"]
+      },
+      "explanation": "Often contains downloaded Rust crates and registry indexes.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.cargo/registry/cache/demo.crate" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\.cargo\\registry\\src\\demo\\lib.rs" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/projects/registry/demo.crate" }
+      ]
+    },
+    {
+      "id": "npm-cache",
+      "display_name": "npm cache",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "local_app_data_or_home",
+        "components": [".npm"],
+        "alt_components": ["npm-cache"]
+      },
+      "explanation": "Often contains cached npm package tarballs and indexes.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.npm/_cacache/content-v2/blob" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\AppData\\Local\\npm-cache\\_cacache\\blob" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/docs/npm-notes.txt" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\Documents\\npm-cache\\note.txt" }
+      ]
+    },
+    {
+      "id": "pnpm-store",
+      "display_name": "pnpm store",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "platform_pnpm_store",
+        "components": [".local", "share", "pnpm", "store"],
+        "macos_components": ["Library", "pnpm", "store"],
+        "windows_components": ["pnpm", "store"]
+      },
+      "explanation": "Often contains content-addressed JavaScript packages shared across projects.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.local/share/pnpm/store/v3/files/ab" },
+        { "platform": "macos", "path": "/Users/alex/Library/pnpm/store/v3/files/ab" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\AppData\\Local\\pnpm\\store\\v3\\files\\ab" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/store/pnpm/file.bin" }
+      ]
+    },
+    {
+      "id": "python-pip-cache",
+      "display_name": "pip cache",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "platform_pip_cache",
+        "components": [".cache", "pip"],
+        "macos_components": ["Library", "Caches", "pip"],
+        "windows_components": ["pip", "Cache"]
+      },
+      "explanation": "Often contains cached Python wheel and HTTP downloads.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.cache/pip/http-v2/demo" },
+        { "platform": "macos", "path": "/Users/alex/Library/Caches/pip/wheels/demo.whl" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\AppData\\Local\\pip\\Cache\\wheels\\demo.whl" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/projects/pip/cache/demo.whl" }
+      ]
+    },
+    {
+      "id": "gradle-caches",
+      "display_name": "Gradle caches",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "home",
+        "components": [".gradle", "caches"]
+      },
+      "explanation": "Often contains downloaded JVM/Android dependencies and build caches.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.gradle/caches/modules-2/files-2.1/demo.jar" },
+        { "platform": "windows", "path": "C:\\Users\\alex\\.gradle\\caches\\transforms-3\\demo.dex" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/cache/gradle/demo.jar" }
+      ]
+    },
+    {
+      "id": "maven-repository",
+      "display_name": "Maven repository",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "home",
+        "components": [".m2", "repository"]
+      },
+      "explanation": "Often contains downloaded Maven artifacts and metadata.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.m2/repository/org/example/demo.jar" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/repository/demo.jar" }
+      ]
+    },
+    {
+      "id": "android-sdk-cache",
+      "display_name": "Android cache",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 100,
+      "match": {
+        "kind": "anchored_parent",
+        "anchor": "home",
+        "components": [".android", "cache"]
+      },
+      "explanation": "Often contains cached Android SDK tool downloads.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/.android/cache/sdkbin-1_sample" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/android/cache/note.txt" }
+      ]
+    },
+    {
+      "id": "steam-library",
+      "display_name": "Steam game files",
+      "category": "games",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 90,
+      "match": {
+        "kind": "parent_sequence",
+        "components": ["steamapps", "common"]
+      },
+      "explanation": "Often contains installed Steam game files inside a library folder.",
+      "positive_examples": [
+        { "platform": "windows", "path": "D:\\SteamLibrary\\steamapps\\common\\DemoGame\\pak0.bin" },
+        { "platform": "linux", "path": "/home/alex/.local/share/Steam/steamapps/common/DemoGame/data.bin" }
+      ],
+      "negative_examples": [
+        { "platform": "windows", "path": "D:\\Games\\Steam\\readme.txt" },
+        { "platform": "linux", "path": "/home/alex/steamapps/notes.txt" }
+      ]
+    },
+    {
+      "id": "node-modules",
+      "display_name": "Development dependencies",
+      "category": "development",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 50,
+      "match": {
+        "kind": "parent_segment",
+        "components": ["node_modules"]
+      },
+      "explanation": "Often contains installed JavaScript packages.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/app/node_modules/pkg/index.js" },
+        { "platform": "windows", "path": "C:\\work\\app\\node_modules\\pkg\\index.js" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/node_modules" },
+        { "platform": "linux", "path": "/home/alex/my_node_modules/index.js" }
+      ]
+    },
+    {
+      "id": "model-weights",
+      "display_name": "Model weights",
+      "category": "local-ai",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 25,
+      "match": {
+        "kind": "extension",
+        "extensions": ["gguf", "safetensors"]
+      },
+      "explanation": "Standardized local AI model weight format.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/Downloads/demo-7b.gguf" },
+        { "platform": "windows", "path": "C:\\work\\weights\\demo.safetensors" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/models/demo.bin" },
+        { "platform": "linux", "path": "/home/alex/weights/gguf.txt" }
+      ]
+    },
+    {
+      "id": "archives",
+      "display_name": "Archives",
+      "category": "archives",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 20,
+      "match": {
+        "kind": "extension",
+        "extensions": [
+          "tar.gz", "tar.xz", "tar.zst", "tar.bz2", "tgz", "zip", "7z", "rar",
+          "tar", "gz", "bz2", "xz", "zst", "iso", "dmg"
+        ]
+      },
+      "explanation": "Compressed archive or disk image file.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/Downloads/bundle.tar.gz" },
+        { "platform": "windows", "path": "C:\\Downloads\\backup.7z" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/Downloads/archive-notes.txt" }
+      ]
+    },
+    {
+      "id": "video",
+      "display_name": "Video",
+      "category": "media",
+      "platforms": ["windows", "macos", "linux"],
+      "priority": 20,
+      "match": {
+        "kind": "extension",
+        "extensions": ["mp4", "mov", "mkv", "avi", "webm", "m4v", "wmv", "flv", "mts"]
+      },
+      "explanation": "Video or screen-recording media file.",
+      "positive_examples": [
+        { "platform": "linux", "path": "/home/alex/Downloads/clip.MKV" },
+        { "platform": "macos", "path": "/Users/alex/Movies/recording.mp4" }
+      ],
+      "negative_examples": [
+        { "platform": "linux", "path": "/home/alex/Movies/video-notes.md" }
+      ]
+    }
+  ]
+}
