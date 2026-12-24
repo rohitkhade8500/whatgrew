@@ -41,6 +41,7 @@ const LINUX_APPIMAGE_HELPER_DIRS = new Set([
   "",
   "WhatGrew.AppDir",
   "linuxdeploy",
+  "tools",
   "cache",
 ]);
 
@@ -613,8 +614,8 @@ export function validateBundleDir({
     }
 
     const unexpected = candidates
-      .map((p) => path.basename(p))
-      .filter((name) => !spec.match.test(name));
+      .filter((p) => !spec.match.test(path.basename(p)))
+      .map((p) => path.relative(subdirPath, p).split(path.sep).join("/"));
     if (unexpected.length > 0) {
       throw new Error(
         `Unexpected artifact for ${spec.format} (${unexpected.join(", ")}); expected ${spec.match}`,
