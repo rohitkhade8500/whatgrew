@@ -649,6 +649,8 @@ test("handles known Linux AppImage bundler helpers without weakening package val
     "linuxdeploy-0123456789ab-x86_64.AppImage",
     "WhatGrew.AppDir/linuxdeploy-07333c6-x86_64.AppImage",
     "linuxdeploy/linuxdeploy-plugin-appimage.AppImage",
+    "tools/linuxdeploy-07333c6-x86_64.AppImage",
+    "tools/linuxdeploy-plugin-appimage.AppImage",
     "cache/linuxdeploy-07333c6-x86_64.AppImage",
   ]) {
     const dir = makeTempDir("linux-nested-helper");
@@ -697,6 +699,7 @@ test("handles known Linux AppImage bundler helpers without weakening package val
     "my-linuxdeploy-07333c6-x86_64.AppImage",
     "OtherApp_0.1.0_amd64.AppImage",
     "unexpected/linuxdeploy-07333c6-x86_64.AppImage",
+    "tools/nested/linuxdeploy-07333c6-x86_64.AppImage",
     "WhatGrew.AppDir/nested/linuxdeploy-plugin-appimage.AppImage",
   ];
   for (const relBad of nearMisses) {
